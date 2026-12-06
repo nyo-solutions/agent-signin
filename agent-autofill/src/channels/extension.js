@@ -59,8 +59,20 @@ export async function connectedProfiles({ runDir = RUN_DIR } = {}) {
   return checks.filter(Boolean);
 }
 
+// After its native host's port drops (Chrome restarted the extension's worker, the Mac slept), the extension
+// reconnects on its 30-second alarm, so a profile missing for a moment may be in that gap: wait it out first.
+const RECONNECT_MS = 35_000;
+async function awaitProfiles(opts, wanted = (profiles) => profiles.length > 0) {
+  const until = Date.now() + (opts.reconnectMs ?? RECONNECT_MS);
+  for (;;) {
+    const profiles = await connectedProfiles(opts);
+    if (wanted(profiles) || Date.now() >= until) return profiles;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
 export async function extensionRequest(msg, opts = {}) {
-  const [first] = await connectedProfiles(opts);
+  const [first] = await awaitProfiles(opts);
   if (!first) throw new Error(NOT_CONNECTED);
   return request(first.socket, msg, opts.timeoutMs);
 }
@@ -82,7 +94,8 @@ async function refresh(profiles, opts) {
 }
 
 export async function chromeTarget(target, opts = {}) {
-  let profiles = await refresh(await connectedProfiles(opts), opts);
+  const wanted = (ps) => (target.profile ? ps.some((p) => p.profile === target.profile) : ps.length > 0);
+  let profiles = await refresh(await awaitProfiles(opts, wanted), opts);
   if (!profiles.length) throw new Error(NOT_CONNECTED);
   if (target.profile) {
     profiles = profiles.filter((p) => p.profile === target.profile);

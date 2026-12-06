@@ -70,3 +70,18 @@ test('same version number but older code: "unknown op" becomes a reload instruct
   const req = { expectedOrigin: 'https://shop.example', mode: 'details', frameOrigins: { card: ['https://pay.example'] }, fields: [{ kind: 'card_number', group: 'card', selector: 'auto' }] };
   await assert.rejects(chromeFill(tab, req), /runs older code.*"frames" step.*chrome:\/\/extensions/);
 });
+
+test('a profile reconnecting within its alarm period is waited for, not reported as not connected', async (t) => {
+  const runDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-ver-'));
+  const state = { version: BUNDLED, ops: [] };
+  let srv;
+  setTimeout(async () => { srv = await fakeProfile(runDir, 'p4', state); }, 1500);
+  t.after(() => srv?.close());
+  const tab = await chromeTarget({ type: 'chrome', tab_id: 7 }, { runDir, reconnectMs: 5000 });
+  assert.equal(tab.profile, 'p4');
+});
+
+test('no profile within the wait: not connected', async () => {
+  const runDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aa-ver-'));
+  await assert.rejects(chromeTarget({ type: 'chrome', tab_id: 7 }, { runDir, reconnectMs: 1200 }), /not connected/);
+});
