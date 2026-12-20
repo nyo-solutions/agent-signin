@@ -277,7 +277,7 @@ async function mail(f) {
   } else if (sub === 'vault-copy') {
     const [action, from, item] = args;
     if (action === 'add') {
-      if (!from || !item) throw new Error(`usage: agent-autofill mail vault-copy add <sender domain> <vault login name> [--create [--site https://…]] [--field "${DEFAULT_FIELD}"] [--vault name]`);
+      if (!from || !item) throw new Error(`usage: agent-autofill mail vault-copy add <sender domain> <vault login name> [--create [--site https://…]] [--field "${DEFAULT_FIELD}"] [--clear-after minutes (default 10, 0 = never)] [--vault name]`);
       const v = openVault(vaultName(policy, f.vault), policy.vaults[vaultName(policy, f.vault)]);
       let found = await v.find(item);
       if (!found && f.create) {
@@ -289,7 +289,7 @@ async function mail(f) {
       if (!found) throw new Error(`login "${item}" is not in the vault scope (${v.scope}); pass --create [--site https://…] to make it`);
       await updatePolicy((p) => {
         p.mail.vault_copy = (p.mail.vault_copy || []).filter((r) => normDomain(r.from) !== normDomain(from));
-        p.mail.vault_copy.push({ from: normDomain(from), item: found.name, ...(f.field && { field: String(f.field) }), ...(f.vault && { vault: String(f.vault) }) });
+        p.mail.vault_copy.push({ from: normDomain(from), item: found.name, ...(f.field && { field: String(f.field) }), ...(f.vault && { vault: String(f.vault) }), ...(f['clear-after'] != null && { clear_after_minutes: Number(f['clear-after']) }) });
       });
       console.log(`Codes from ${normDomain(from)} will be copied to "${found.name}" > ${f.field || DEFAULT_FIELD}. Run it with: agent-autofill mail vault-copy run --watch (or install-agent)`);
     } else if (action === 'remove') {
@@ -299,7 +299,9 @@ async function mail(f) {
       const openVaultFor = (name) => { const n = vaultName(policy, name); return openVault(n, policy.vaults[n]); };
       const once = async () => {
         const fresh = loadPolicy();
-        await copyLatestCodes({ policy: fresh, store: m.store, openVaultFor, log: (d) => console.log(`${new Date().toISOString()} copied the ${d.from} code from ${d.email_received_at} to "${d.item}" > ${d.field}`) });
+        await copyLatestCodes({ policy: fresh, store: m.store, openVaultFor, log: (d) => console.log(d.cleared
+          ? `${new Date().toISOString()} cleared "${d.item}" > ${d.field} (the ${d.from} code has probably expired)`
+          : `${new Date().toISOString()} copied the ${d.from} code from ${d.email_received_at} to "${d.item}" > ${d.field}`) });
       };
       if (!f.watch) { await once(); return; }
       const every = Math.max(Number(f.interval) || 10, 5) * 1000;
