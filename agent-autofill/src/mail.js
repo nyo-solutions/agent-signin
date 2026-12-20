@@ -95,7 +95,24 @@ async function awsStore(cfg) {
     },
     async getAccount(local = cfg.address) {
       const { Item } = await db.send(new GetItemCommand({ TableName, Key: { account: { S: local }, sk: { S: 'account' } } }));
-      return Item ? { address: local, label: s(Item.label), created_at: s(Item.createdAt), forwarders: list(Item.forwarders), ...(Item.webhookUrl && { webhook_url: s(Item.webhookUrl), webhook_secret: s(Item.webhookSecret) }) } : null;
+      return Item ? {
+        address: local, label: s(Item.label), created_at: s(Item.createdAt), forwarders: list(Item.forwarders),
+        ...(Item.webhookUrl && { webhook_url: s(Item.webhookUrl), webhook_secret: s(Item.webhookSecret) }),
+        bitwarden_fields: (Item.bitwardenFields?.L || []).map((x) => x.M).map((m) => ({
+          from: s(m.from), item_id: s(m.item_id), item_name: s(m.item_name), field: s(m.field), clear_after_minutes: Number(m.clear_after_minutes?.N ?? 10),
+        })),
+      } : null;
+    },
+    // Bitwarden field rules: the AgentMail stack's function writes trusted codes into these logins.
+    async setBitwardenFields(local, rules) {
+      await db.send(new UpdateItemCommand({
+        TableName, Key: { account: { S: local }, sk: { S: 'account' } }, ConditionExpression: 'attribute_exists(account)',
+        ...(rules.length
+          ? { UpdateExpression: 'SET bitwardenFields = :r', ExpressionAttributeValues: { ':r': { L: rules.map((r) => ({ M: {
+            from: { S: r.from }, item_id: { S: r.item_id }, item_name: { S: r.item_name }, field: { S: r.field }, clear_after_minutes: { N: String(r.clear_after_minutes) },
+          } })) } } }
+          : { UpdateExpression: 'REMOVE bitwardenFields' }),
+      }));
     },
     // Webhook for trusted codes (POSTed by the receiving function, signed with the secret).
     async setWebhook(local, url, secret) {

@@ -9,7 +9,6 @@ import { addGrant, cardGrantProblem, isWildcard, loadPolicy, normalizeOrigin, pa
 import { HOME, NATIVE_HOST_NAME, POLICY_PATH, RUN_DIR } from './paths.js';
 import { openVault } from './vaults/index.js';
 import { maskCodes, normDomain, openMail, trustReason } from './mail.js';
-import { copyLatestCodes, DEFAULT_FIELD, rules as vaultCopyRules } from './vault-copy.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXT_DIR = path.join(REPO, 'extension');
@@ -274,62 +273,37 @@ async function mail(f) {
       console.log(acct?.webhook_url ? `Webhook: ${acct.webhook_url}` : '(no webhook)');
       console.log('usage: agent-autofill mail webhook <set <https-url> | test | remove>');
     }
-  } else if (sub === 'vault-copy') {
+  } else if (sub === 'bitwarden-field') {
+    // The AgentMail stack (with a vault URL and aws/setup-bitwarden-field.sh) writes each trusted code from
+    // a sender into a text field on a vault login, and blanks it after it has probably expired.
+    if (!m.cfg.address) throw new Error('no address yet: run `agent-autofill mail create --label <name>`');
+    const DEFAULT_FIELD = 'Latest email code';
     const [action, from, item] = args;
+    const acct = await m.store.getAccount(m.cfg.address);
+    if (!acct) throw new Error(`${m.email()} is not active on the server`);
+    let rules = acct.bitwarden_fields || [];
     if (action === 'add') {
-      if (!from || !item) throw new Error(`usage: agent-autofill mail vault-copy add <sender domain> <vault login name> [--create [--site https://…]] [--field "${DEFAULT_FIELD}"] [--clear-after minutes (default 10, 0 = never)] [--vault name]`);
-      const v = openVault(vaultName(policy, f.vault), policy.vaults[vaultName(policy, f.vault)]);
+      if (!from || !item) throw new Error(`usage: agent-autofill mail bitwarden-field add <sender domain> <vault login name> [--create [--site https://…]] [--field "${DEFAULT_FIELD}"] [--clear-after minutes (default 10, 0 = never)] [--vault name]`);
+      const vn = vaultName(policy, f.vault);
+      const v = openVault(vn, policy.vaults[vn]);
       let found = await v.find(item);
       if (!found && f.create) {
-        // A new login item for the codes, with the service's site so the Bitwarden extension shows it there.
         const site = f.site ? String(f.site) : `https://${normDomain(from)}`;
-        const saved = await v.saveField({ create: true, item_type: 'login', item_name: item, uris: [site], field_kind: 'custom', field_name: f.field ? String(f.field) : DEFAULT_FIELD, field_type: 'text', value: '-', overwrite: true });
+        const saved = await v.saveField({ create: true, item_type: 'login', item_name: item, uris: [site], field_kind: 'custom', field_name: f.field ? String(f.field) : DEFAULT_FIELD, field_type: 'text', value: '', overwrite: true });
         found = { name: saved.name, id: saved.id };
       }
       if (!found) throw new Error(`login "${item}" is not in the vault scope (${v.scope}); pass --create [--site https://…] to make it`);
-      await updatePolicy((p) => {
-        p.mail.vault_copy = (p.mail.vault_copy || []).filter((r) => normDomain(r.from) !== normDomain(from));
-        p.mail.vault_copy.push({ from: normDomain(from), item: found.name, ...(f.field && { field: String(f.field) }), ...(f.vault && { vault: String(f.vault) }), ...(f['clear-after'] != null && { clear_after_minutes: Number(f['clear-after']) }) });
-      });
-      console.log(`Codes from ${normDomain(from)} will be copied to "${found.name}" > ${f.field || DEFAULT_FIELD}. Run it with: agent-autofill mail vault-copy run --watch (or install-agent)`);
+      const rule = { from: normDomain(from), item_id: found.id, item_name: found.name, field: f.field ? String(f.field) : DEFAULT_FIELD, clear_after_minutes: f['clear-after'] != null ? Number(f['clear-after']) : 10 };
+      rules = [...rules.filter((r) => r.from !== rule.from), rule];
+      await m.store.setBitwardenFields(m.cfg.address, rules);
+      console.log(`Trusted codes from ${rule.from} will go into "${rule.item_name}" > ${rule.field} (blanked after ${rule.clear_after_minutes || 'never'} minutes).`);
     } else if (action === 'remove') {
-      await updatePolicy((p) => { p.mail.vault_copy = (p.mail.vault_copy || []).filter((r) => normDomain(r.from) !== normDomain(from)); });
-      console.log(`No longer copying codes from ${normDomain(from)}.`);
-    } else if (action === 'run') {
-      const openVaultFor = (name) => { const n = vaultName(policy, name); return openVault(n, policy.vaults[n]); };
-      const once = async () => {
-        const fresh = loadPolicy();
-        await copyLatestCodes({ policy: fresh, store: m.store, openVaultFor, log: (d) => console.log(d.cleared
-          ? `${new Date().toISOString()} cleared "${d.item}" > ${d.field} (the ${d.from} code has probably expired)`
-          : `${new Date().toISOString()} copied the ${d.from} code from ${d.email_received_at} to "${d.item}" > ${d.field}`) });
-      };
-      if (!f.watch) { await once(); return; }
-      const every = Math.max(Number(f.interval) || 10, 5) * 1000;
-      console.log(`Watching for codes every ${every / 1000}s (Ctrl-C to stop)...`);
-      for (;;) { try { await once(); } catch (e) { console.error(`${new Date().toISOString()} ${e.message}`); } await new Promise((r) => setTimeout(r, every)); }
-    } else if (action === 'install-agent' || action === 'uninstall-agent') {
-      const label = 'solutions.nyo.agent-autofill.vault-copy';
-      const plist = path.join(os.homedir(), 'Library', 'LaunchAgents', `${label}.plist`);
-      const { execFileSync } = await import('node:child_process');
-      try { execFileSync('/bin/launchctl', ['bootout', `gui/${process.getuid()}`, plist], { stdio: 'ignore' }); } catch {}
-      if (action === 'uninstall-agent') { fs.rmSync(plist, { force: true }); console.log('Stopped and removed the vault-copy agent.'); return; }
-      const log = path.join(HOME, 'vault-copy.log');
-      fs.writeFileSync(plist, `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>${label}</string>
-  <key>ProgramArguments</key><array><string>${nodePath()}</string><string>${path.join(REPO, 'src', 'cli.js')}</string><string>mail</string><string>vault-copy</string><string>run</string><string>--watch</string></array>
-  <key>EnvironmentVariables</key><dict><key>AGENT_AUTOFILL_HOME</key><string>${HOME}</string><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
-  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>${log}</string><key>StandardErrorPath</key><string>${log}</string>
-</dict></plist>
-`);
-      execFileSync('/bin/launchctl', ['bootstrap', `gui/${process.getuid()}`, plist]);
-      console.log(`Installed and started (runs at login). Log: ${log}`);
+      rules = rules.filter((r) => r.from !== normDomain(from));
+      await m.store.setBitwardenFields(m.cfg.address, rules);
+      console.log(`No longer putting ${normDomain(from)} codes into the vault.`);
     } else {
-      const list = vaultCopyRules(policy);
-      console.log(list.length ? list.map((r) => `${r.from}  ->  "${r.item}" > ${r.field}${r.vault ? `  (vault ${r.vault})` : ''}`).join('\n') : '(no vault copies)');
-      console.log('usage: agent-autofill mail vault-copy <add <sender> <login> [--field name] | remove <sender> | run [--watch] | install-agent | uninstall-agent>');
+      console.log(rules.length ? rules.map((r) => `${r.from}  ->  "${r.item_name}" > ${r.field}  (blank after ${r.clear_after_minutes || 'never'} min)`).join('\n') : '(no Bitwarden fields)');
+      console.log('usage: agent-autofill mail bitwarden-field <add <sender> <login> [--create] [--field name] [--clear-after min] | remove <sender>>');
     }
   } else if (sub === 'delete') {
     if (!m.cfg.address) throw new Error('no address to delete');
@@ -339,7 +313,7 @@ async function mail(f) {
   } else {
     console.log(`usage: agent-autofill mail <create [--label name] [--replace] | address | setup | list [--hours n] | confirm-gmail [--wait s]
                           | forwarders | trust-forwarder <domain|address> | untrust-forwarder <domain|address>
-                          | webhook <set <https-url> | test | remove> | vault-copy <add | remove | run [--watch] | install-agent> | delete>
+                          | webhook <set <https-url> | test | remove> | bitwarden-field <add | remove> | delete>
 
 Needs a mail section in ${POLICY_PATH}, e.g.
   mail:
