@@ -33,9 +33,10 @@ repository (Security tab), not in public issues. We aim to answer within a few w
 
 ## Email verification codes (agent-autofill `fill_email_code`)
 
-- Codes are used only from emails whose From domain is the requested sender and whose DKIM signature by
-  that domain verified (recorded by the receiving function). Unsigned or forged emails are ignored and counted
-  in the error, so the user can see something tried.
+- Codes are used only from trusted emails whose From domain is the requested sender: forwarded by one of the
+  user's registered mailboxes (checked by SPF/DKIM on arrival; a shared provider's whole domain can't be
+  registered), or sent straight to the address and DKIM-signed by the sender's domain. Other emails are ignored
+  and counted in the error, so the user can see something tried.
 - Each sender needs the user's approval per site (`email_from` grants name one sender domain; `"*"` is ignored).
 - The code goes from the mail store to the page; results, `list_email_codes` and the audit log never contain it.
 - A used code is remembered locally and never typed twice.

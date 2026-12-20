@@ -15,7 +15,8 @@
     "agent-autofill": "bin/agent-autofill"
   },
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "docs": "node scripts/tools-doc.js"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "3.1164.0",

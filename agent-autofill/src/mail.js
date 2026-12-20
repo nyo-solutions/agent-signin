@@ -23,12 +23,20 @@ export const normDomain = (d) => String(d || '').trim().toLowerCase().replace(/^
 // a is b or one of its subdomains
 export const sameOrSub = (a, b) => Boolean(a && b) && (a === b || a.endsWith(`.${b}`));
 
-/** The email really comes from `from`: its From domain is `from` (or a subdomain) and that domain signed it. */
+/**
+ * An email from `from` (its From domain is `from` or a subdomain) that can be trusted, because either:
+ *  - the user's own mailbox forwarded it (a trusted forwarder, checked on arrival): the user is the one
+ *    verifying, whoever sent it originally; or
+ *  - it came straight to the address and the sender's own domain signed it (DKIM, aligned with From).
+ */
+export function trustReason(msg) {
+  if (msg.trustedVia) return `forwarded by ${msg.trustedVia}`;
+  if (msg.fromAligned && (msg.signedBy || []).some((d) => sameOrSub(normDomain(msg.fromDomain), normDomain(d)))) return 'signed by the sender';
+  return null;
+}
 export function verifiedFrom(msg, from) {
-  const want = normDomain(from);
-  const fd = normDomain(msg.fromDomain);
-  if (!sameOrSub(fd, want)) return false;
-  return Boolean(msg.fromAligned) && (msg.signedBy || []).some((d) => sameOrSub(fd, normDomain(d)) || sameOrSub(normDomain(d), want));
+  if (!sameOrSub(normDomain(msg.fromDomain), normDomain(from))) return false;
+  return Boolean(trustReason(msg));
 }
 
 // Codes can be in the subject; never show them.
@@ -47,13 +55,14 @@ function fileStore(cfg) {
   return {
     async messages({ since }) { return read().filter((m) => m.receivedAt >= since).sort((a, b) => b.receivedAt - a.receivedAt); },
     async createAccount() { throw new Error('mail type "file" has fixed test data; use type "aws" to create addresses'); },
-    async getAccount() { return { address: cfg.address }; },
+    async getAccount() { return { address: cfg.address, forwarders: [] }; },
+    async setForwarders() { throw new Error('mail type "file" has fixed test data'); },
     async deleteAccount() {},
   };
 }
 
 async function awsStore(cfg) {
-  const { DynamoDBClient, QueryCommand, PutItemCommand, GetItemCommand, DeleteItemCommand } = await import('@aws-sdk/client-dynamodb');
+  const { DynamoDBClient, QueryCommand, PutItemCommand, GetItemCommand, DeleteItemCommand, UpdateItemCommand } = await import('@aws-sdk/client-dynamodb');
   const db = new DynamoDBClient({ region: cfg.region || 'us-east-1', ...(cfg.profile && { profile: cfg.profile }) });
   const TableName = cfg.table || 'agent-mail';
   return {
@@ -70,6 +79,7 @@ async function awsStore(cfg) {
           out.push({
             id: s(i.id), receivedAt: Number(i.receivedAt?.N), from: s(i.from), fromDomain: s(i.fromDomain), subject: s(i.subject),
             signedBy: list(i.signedBy), fromAligned: Boolean(i.fromAligned?.BOOL), codes: list(i.codes), links: list(i.links), spam: s(i.spam),
+            ...(i.trustedVia && { trustedVia: s(i.trustedVia) }),
           });
         }
         ExclusiveStartKey = r.LastEvaluatedKey;
@@ -85,7 +95,15 @@ async function awsStore(cfg) {
     },
     async getAccount(local = cfg.address) {
       const { Item } = await db.send(new GetItemCommand({ TableName, Key: { account: { S: local }, sk: { S: 'account' } } }));
-      return Item ? { address: local, label: s(Item.label), created_at: s(Item.createdAt) } : null;
+      return Item ? { address: local, label: s(Item.label), created_at: s(Item.createdAt), forwarders: list(Item.forwarders) } : null;
+    },
+    // Trusted forwarders ("domain|authserv-id"), see agent-sms lambda-mail/receive.mjs.
+    async setForwarders(local, forwarders) {
+      await db.send(new UpdateItemCommand({
+        TableName, Key: { account: { S: local }, sk: { S: 'account' } }, ConditionExpression: 'attribute_exists(account)',
+        UpdateExpression: forwarders.length ? 'SET forwarders = :f' : 'REMOVE forwarders',
+        ...(forwarders.length && { ExpressionAttributeValues: { ':f': { L: forwarders.map((f) => ({ S: f })) } } }),
+      }));
     },
     async deleteAccount(local) {
       await db.send(new DeleteItemCommand({ TableName, Key: { account: { S: local }, sk: { S: 'account' } } }));

@@ -24,7 +24,9 @@ const SPLIT = page(`<form><div class=boxes>${[1, 2, 3, 4, 5, 6].map((i) => `<inp
 const msg = (o) => ({ id: o.id, receivedAt: Date.now() - (o.ago || 0), from: `no-reply@${o.domain || 'id.shop.example'}`, fromDomain: o.domain || 'id.shop.example',
   subject: o.subject || `${o.code} is your code`, signedBy: o.signed === false ? [] : [o.signer || 'shop.example'], fromAligned: o.signed !== false, codes: [o.code], links: [] });
 
-test('verifiedFrom: the sender itself must have signed', () => {
+test('verifiedFrom: forwarded by the user\'s mailbox, or signed by the sender', () => {
+  assert.equal(verifiedFrom({ ...msg({ code: '1', signed: false }), trustedVia: 'nyo.example' }, 'shop.example'), true, 'forwarded by the user');
+  assert.equal(verifiedFrom({ ...msg({ code: '1', signed: false, domain: 'other.example' }), trustedVia: 'nyo.example' }, 'shop.example'), false, 'still must be from the asked sender');
   assert.equal(verifiedFrom(msg({ code: '1', signer: 'shop.example' }), 'shop.example'), true);
   assert.equal(verifiedFrom(msg({ code: '1', signed: false }), 'shop.example'), false);
   assert.equal(verifiedFrom(msg({ code: '1', domain: 'evil.example', signer: 'evil.example' }), 'shop.example'), false);
@@ -76,7 +78,7 @@ test('fill_email_code', { skip: !chromium && 'Playwright Chromium not installed'
   await t.test('address and listing never show codes', async () => {
     assert.equal((await call('my_email_address', {})).value.address, 'abcdefgh2345kq@in.example.test');
     const { value } = await call('list_email_codes', {});
-    assert.deepEqual(value.emails.map((e) => [e.signed_by_sender, e.has_code, e.subject]), [[false, true, '•••••• is your code'], [true, true, '•••••• is your code']]);
+    assert.deepEqual(value.emails.map((e) => [e.trusted, e.has_code, e.subject]), [[false, true, '•••••• is your code'], ['signed by the sender', true, '•••••• is your code']]);
   });
 
   await open(b.endpoint, `${base}/one`);
@@ -91,7 +93,7 @@ test('fill_email_code', { skip: !chromium && 'Playwright Chromium not installed'
 
   await t.test('a code is used once; the error names the ignored forgery', async () => {
     const { error } = await call('fill_email_code', { from: 'shop.example', target, wait_seconds: 0 });
-    assert.match(error, /no new code from shop\.example.*1 email\(s\) claiming to be from shop\.example were ignored/);
+    assert.match(error, /no new code from shop\.example.*1 email\(s\) from shop\.example were ignored: not forwarded by your mailbox/);
   });
 
   await t.test('another sender is not approved for this site', async () => {

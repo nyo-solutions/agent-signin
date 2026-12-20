@@ -71,7 +71,12 @@ async function pickTarget(cdp, target) {
 export async function cdpTarget(target, allowedHosts) {
   const cdp = await Cdp.connect(await browserWsUrl(target.endpoint, allowedHosts));
   try {
-    const t = await pickTarget(cdp, target);
+    let t = await pickTarget(cdp, target);
+    // A tab caught mid-navigation can briefly report an empty URL: wait for a real one.
+    for (let i = 0; i < 20 && !/^[a-z][a-z0-9+.-]*:\/\//i.test(t.url || ''); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      t = (await cdp.send('Target.getTargets')).targetInfos.find((x) => x.targetId === t.targetId) || t;
+    }
     return { target_id: t.targetId, url: t.url };
   } finally {
     cdp.close();

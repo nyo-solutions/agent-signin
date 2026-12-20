@@ -10,7 +10,7 @@ import { openVault } from './vaults/index.js';
 import { generatePassword } from './password.js';
 import { CARD_KINDS, cardFillValues } from './vaults/card-fields.js';
 import { IDENTITY_FIELDS } from './vaults/identity-fields.js';
-import { maskCodes, normDomain, openMail, verifiedFrom } from './mail.js';
+import { maskCodes, normDomain, openMail, trustReason, verifiedFrom } from './mail.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { RUN_DIR } from './paths.js';
@@ -481,7 +481,7 @@ export async function listEmailCodes({ within = '1h', from } = {}) {
     emails: msgs.filter((m) => !from || verifiedFrom(m, from) || normDomain(m.fromDomain).endsWith(normDomain(from))).slice(0, 20).map((m) => ({
       received_at: new Date(m.receivedAt).toISOString(),
       from_domain: m.fromDomain,
-      signed_by_sender: Boolean(m.fromAligned),
+      trusted: trustReason(m) || false,
       subject: maskCodes(m.subject, m.codes),
       has_code: m.codes.length > 0,
       has_link: m.links.length > 0,
@@ -524,7 +524,7 @@ export async function fillEmailCode({ from, target, within = '10m', wait_seconds
   }
   if (!pick) {
     audit({ action: 'email_code', from: sender, origin, result: 'no-code', unsigned });
-    throw new Error(`no new code from ${sender} arrived at ${mail.email()} in the last ${within}${unsigned ? ` (${unsigned} email(s) claiming to be from ${sender} were ignored: not signed by ${sender})` : ''}. Check that the code was sent to this address or forwarded to it, then try again.`);
+    throw new Error(`no new code from ${sender} arrived at ${mail.email()} in the last ${within}${unsigned ? ` (${unsigned} email(s) from ${sender} were ignored: not forwarded by your mailbox (agent-autofill mail trust-forwarder) and not signed by ${sender})` : ''}. Check that the code was sent to this address or forwarded to it, then try again.`);
   }
 
   // 3. Straight into the page.

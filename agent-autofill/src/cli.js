@@ -186,6 +186,9 @@ Outlook / Microsoft 365 (web):
      Default (*) entry to not allow automatic forwarding, then Microsoft Defender > Anti-spam > outbound policy
      (Default) > Automatic forwarding rules: On.
 
+Then register the mailbox you forward from, so its forwarded mail is trusted (it proves the code reached you):
+  agent-autofill mail trust-forwarder <your domain | your address>   e.g. example.com, or you@gmail.com for Gmail
+
 You can also enter ${addr} directly in sign-up forms. Only mail signed by the real sender is ever used.
 `;
 
@@ -206,7 +209,7 @@ async function mail(f) {
     console.log(sub === 'address' ? m.email() : FORWARD_GUIDE(m.email()));
   } else if (sub === 'list') {
     const msgs = await m.store.messages({ since: Date.now() - (Number(f.hours) || 24) * 3600_000 });
-    for (const x of msgs) console.log(`${new Date(x.receivedAt).toISOString()}  ${x.fromDomain.padEnd(28)} ${x.fromAligned ? 'signed  ' : 'UNSIGNED'}  ${x.codes.length ? 'code' : '    '} ${x.links.length ? 'link' : '    '}  ${maskCodes(x.subject, x.codes)}`);
+    for (const x of msgs) console.log(`${new Date(x.receivedAt).toISOString()}  ${x.fromDomain.padEnd(28)} ${x.fromAligned ? (x.trustedVia ? `signed (via ${x.trustedVia})` : 'signed') : 'UNSIGNED'}  ${x.codes.length ? 'code' : '    '} ${x.links.length ? 'link' : '    '}  ${maskCodes(x.subject, x.codes)}`);
     if (!msgs.length) console.log('(no mail in that window)');
   } else if (sub === 'confirm-gmail') {
     // Gmail's forwarding confirmation, signed by Google. The one time a code is shown, to the user.
@@ -219,13 +222,38 @@ async function mail(f) {
       if (Date.now() > until) throw new Error('no confirmation arrived; check the address you added in Gmail');
       await new Promise((r) => setTimeout(r, 3000));
     }
+  } else if (sub === 'forwarders' || sub === 'trust-forwarder' || sub === 'untrust-forwarder') {
+    // Mailboxes that rebuild messages when redirecting (Outlook / Microsoft 365) drop the sender's DKIM
+    // signature; for your own mailbox domain, the provider's recorded checks are accepted instead.
+    if (!m.cfg.address) throw new Error('no address yet: run `agent-autofill mail create --label <name>`');
+    const acct = await m.store.getAccount(m.cfg.address);
+    if (!acct) throw new Error(`${m.email()} is not active on the server`);
+    let list = acct.forwarders || [];
+    if (sub !== 'forwarders') {
+      // Your own domain (example.com), or on a shared provider your exact address (you@gmail.com).
+      const raw = String(args[0] || '').trim().toLowerCase();
+      const entry = raw.includes('@') ? raw : normDomain(raw);
+      const domainPart = entry.split('@').pop();
+      if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domainPart) || (entry.includes('@') && !/^[a-z0-9._%+-]+@/.test(entry))) {
+        throw new Error(`usage: agent-autofill mail ${sub} <your domain (example.com) | your address on a shared provider (you@gmail.com)>`);
+      }
+      const SHARED = ['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'yahoo.com', 'icloud.com', 'me.com', 'aol.com', 'proton.me', 'protonmail.com', 'gmx.com', 'zoho.com'];
+      if (sub === 'trust-forwarder' && !entry.includes('@') && SHARED.includes(entry)) {
+        throw new Error(`${entry} is shared by everyone who uses it; give your own address instead, e.g. you@${entry}`);
+      }
+      list = list.filter((x) => x.split('|')[0] !== entry);
+      if (sub === 'trust-forwarder') list.push(entry);
+      await m.store.setForwarders(m.cfg.address, list);
+    }
+    console.log(list.length ? list.map((x) => x.split('|')[0]).join('\n') : '(no trusted forwarders)');
   } else if (sub === 'delete') {
     if (!m.cfg.address) throw new Error('no address to delete');
     await m.store.deleteAccount(m.cfg.address);
     await updatePolicy((p) => { delete p.mail.address; });
     console.log(`Deleted ${m.email()}: mail to it is now dropped.`);
   } else {
-    console.log(`usage: agent-autofill mail <create [--label name] [--replace] | address | setup | list [--hours n] | confirm-gmail [--wait s] | delete>
+    console.log(`usage: agent-autofill mail <create [--label name] [--replace] | address | setup | list [--hours n] | confirm-gmail [--wait s]
+                          | forwarders | trust-forwarder <domain> | untrust-forwarder <domain> | delete>
 
 Needs a mail section in ${POLICY_PATH}, e.g.
   mail:

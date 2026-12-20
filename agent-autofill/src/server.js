@@ -39,9 +39,19 @@ server.registerTool('request_authorization', {
 }, wrap((a) => requestAuthorization(a)));
 
 const TARGET = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('chrome'), tab_id: z.number().int().optional(), url_contains: z.string().optional(), profile: z.string().optional().describe('Chrome profile id from an earlier result, when several profiles are connected') }),
-  z.object({ type: z.literal('cdp'), endpoint: z.string(), target_id: z.string().optional(), url_contains: z.string().optional() }),
-]);
+  z.object({
+    type: z.literal('chrome'),
+    tab_id: z.number().int().optional().describe('Tab id from your browser tool (default: the active tab)'),
+    url_contains: z.string().optional().describe('Or: the open tab whose URL contains this text'),
+    profile: z.string().optional().describe('Chrome profile id from an earlier result, when several profiles are connected'),
+  }).describe("The user's Chrome, through the Agent Autofill extension"),
+  z.object({
+    type: z.literal('cdp'),
+    endpoint: z.string().describe('DevTools endpoint of a Chromium started by automation, e.g. http://127.0.0.1:9222 (host must be in cdp.allowed_hosts)'),
+    target_id: z.string().optional().describe('Page target id (default: the only page, or the one matching url_contains)'),
+    url_contains: z.string().optional().describe('Or: the page whose URL contains this text'),
+  }).describe('A Chromium controlled by Playwright, Puppeteer or --remote-debugging-port'),
+]).describe('Where the page is: { type: "chrome", tab_id } or { type: "cdp", endpoint, target_id }');
 const selector = z.string().describe('CSS selector, XPath (starts with / or "xpath="), or "auto" to detect');
 server.registerTool('fill_login', {
   title: 'Fill a login form from the vault',
@@ -135,7 +145,7 @@ server.registerTool('my_email_address', {
 
 server.registerTool('list_email_codes', {
   title: 'List recent verification emails (no codes)',
-  description: 'Recent emails received at the user\'s verification address: when, sender domain, whether the sender signed it, the subject with any codes masked, and whether it holds a code or link. Never returns codes or links; use fill_email_code to use one.',
+  description: 'Recent emails received at the user\'s verification address: when, sender domain, whether it is trusted (forwarded by the user\'s mailbox, or signed by the sender), the subject with any codes masked, and whether it holds a code or link. Never returns codes or links; use fill_email_code to use one.',
   inputSchema: {
     within: z.string().optional().describe('How far back, e.g. 30m or 2h (default 1h)'),
     from: z.string().optional().describe('Only this sender domain'),
@@ -146,7 +156,7 @@ server.registerTool('fill_email_code', {
   title: 'Type an emailed verification code into the page',
   description:
     'Wait for a verification email from a sender and type its code into the page; you only get back that it was filled, never the code. ' +
-    'Only emails that the sender\'s own domain signed (DKIM) are used, so forged emails are ignored; a code is used once. ' +
+    'Only trusted emails are used: forwarded by the user\'s own mailbox, or sent straight to the address and signed (DKIM) by the sender\'s domain; a code is used once. ' +
     'Trigger the email first (e.g. click "Send code"), then call this; it waits up to wait_seconds for the email. ' +
     'field "auto" finds the code box, including a row of one-digit boxes. Same target options as fill_login. ' +
     'Refuses unless the user approved this sender\'s codes for the page\'s real origin (request_authorization with email_from).',

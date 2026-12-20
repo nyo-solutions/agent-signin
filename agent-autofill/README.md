@@ -12,6 +12,8 @@ agent ──fill_login("github.com", tab 123)──▶ MCP server ──secret�
 
 ## Tools the agent sees
 
+Full reference with every parameter: [`docs/tools.md`](docs/tools.md) (generated from the code by `npm run docs`; `npm test` fails if it is out of date).
+
 | Tool | What it does |
 |---|---|
 | `list_logins` | login, identity and card names, saved sites, card brands, approved origins, which fields exist. No secrets, card numbers or personal details. |
@@ -19,8 +21,8 @@ agent ──fill_login("github.com", tab 123)──▶ MCP server ──secret�
 | `fill_login` | fills username / password / TOTP and **custom vault fields** (API keys, client ids and secrets, certificates, checkboxes) into a page and optionally submits. Refuses unless the page's real origin is approved for that login. |
 | `save_from_page` | saves a value shown on a page (API key, client secret, generated password, 2FA secret) straight into the vault: the agent points at the element, the value never passes through it. Creates an item or adds to an existing one; replacing a different value needs `overwrite_allowed` (default configurable). No approval needed. |
 | `fill_details` | fills checkout, shipping, billing and contact forms from an identity and/or a payment card: name, email, phone, address, and card holder, number, expiry (one `MM/YY` box or month/year dropdowns, formatted as the form expects) and security code. Card fields inside a payment provider's iframe (e.g. `https://js.stripe.com`) are filled only if you approved that frame origin. Doesn't submit a card form unless the approval allows it. Never ticks terms/consent boxes. |
-| `fill_email_code` | waits for a verification email from a sender (e.g. `atlassian.com`) at your [email-code address](#email-verification-codes) and types its code into the page, one box or a row of one-digit boxes. Uses only emails the sender's own domain signed (DKIM), each code once. Returns "filled", never the code. Needs an `email_from` approval for the site. |
-| `my_email_address` / `list_email_codes` | your email-code address; recent emails there (time, sender, signed or not, subject with codes masked). Never codes or links. |
+| `fill_email_code` | waits for a verification email from a sender (e.g. `atlassian.com`) at your [email-code address](#email-verification-codes) and types its code into the page, one box or a row of one-digit boxes. Uses only trusted emails (forwarded by your own mailbox, or signed by the sender), each code once. Returns "filled", never the code. Needs an `email_from` approval for the site. |
+| `my_email_address` / `list_email_codes` | your email-code address; recent emails there (time, sender, trusted or not, subject with codes masked). Never codes or links. |
 | `fill_signup` | fills a registration form from an identity (name, email, username, phone, company, address, country dropdowns) plus a password, and optionally submits. By default it generates a strong password and **saves it to the vault as a new login before typing it**, then approves that login for the site so the agent can sign in later with `fill_login`. Or it reuses an approved existing login (`credentials: { login }`). Never ticks terms/consent boxes. |
 
 ### Saving values from a page (`save_from_page`)
@@ -105,9 +107,12 @@ agent-autofill mail list                 # recent mail, codes masked
 agent-autofill allow --email atlassian.com https://id.atlassian.com
 ```
 
-A code is used only when the email's From domain is the sender asked for and that domain's own DKIM
-signature verified, so a forged "Atlassian" email is ignored. Each code is used once, and every
-lookup is in the audit log.
+Register the mailbox you forward from (`agent-autofill mail trust-forwarder example.com`, or
+`you@gmail.com` on a shared provider). A code is used only from an email that your own mailbox forwarded,
+or that came straight to the address signed by the sender's own domain, and only when its From domain is
+the sender the agent asked for. Each code is used once, and every lookup is in the audit log. Full setup,
+including the Outlook rule and Microsoft 365's external-forwarding settings:
+[agent-sms docs/mail-setup.md](https://github.com/nyo-solutions/agent-sms/blob/main/docs/mail-setup.md).
 
 ## Channels
 
@@ -221,7 +226,7 @@ agent-autofill allow --signup 'Test persona' 'https://*.sara.test'   # sign-ups 
 agent-autofill allow --details 'Test persona' https://shop.example    # contact / address forms
 agent-autofill allow --card 'Test Visa' https://shop.example --frame https://js.stripe.com [--submit]
 agent-autofill allow --email atlassian.com https://id.atlassian.com     # emailed codes from that sender
-agent-autofill mail create | address | setup | list | confirm-gmail | delete
+agent-autofill mail create | address | setup | list | confirm-gmail | forwarders | trust-forwarder <domain|address> | untrust-forwarder | delete
 agent-autofill revoke github.com [origin]
 agent-autofill doctor
 ```
