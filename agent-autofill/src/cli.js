@@ -8,7 +8,7 @@ import { connectedProfiles } from './channels/extension.js';
 import { addGrant, cardGrantProblem, isWildcard, loadPolicy, normalizeOrigin, parsePattern, pruneExpired, updatePolicy, vaultName } from './policy.js';
 import { HOME, NATIVE_HOST_NAME, POLICY_PATH, RUN_DIR } from './paths.js';
 import { openVault } from './vaults/index.js';
-import { maskCodes, normDomain, openMail } from './mail.js';
+import { maskCodes, normDomain, openMail, trustReason } from './mail.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXT_DIR = path.join(REPO, 'extension');
@@ -209,7 +209,7 @@ async function mail(f) {
     console.log(sub === 'address' ? m.email() : FORWARD_GUIDE(m.email()));
   } else if (sub === 'list') {
     const msgs = await m.store.messages({ since: Date.now() - (Number(f.hours) || 24) * 3600_000 });
-    for (const x of msgs) console.log(`${new Date(x.receivedAt).toISOString()}  ${x.fromDomain.padEnd(28)} ${x.fromAligned ? (x.trustedVia ? `signed (via ${x.trustedVia})` : 'signed') : 'UNSIGNED'}  ${x.codes.length ? 'code' : '    '} ${x.links.length ? 'link' : '    '}  ${maskCodes(x.subject, x.codes)}`);
+    for (const x of msgs) console.log(`${new Date(x.receivedAt).toISOString()}  ${x.fromDomain.padEnd(28)} ${(trustReason(x) || 'NOT TRUSTED').padEnd(28)}  ${x.codes.length ? 'code' : '    '} ${x.links.length ? 'link' : '    '}  ${maskCodes(x.subject, x.codes)}`);
     if (!msgs.length) console.log('(no mail in that window)');
   } else if (sub === 'confirm-gmail') {
     // Gmail's forwarding confirmation, signed by Google. The one time a code is shown, to the user.
