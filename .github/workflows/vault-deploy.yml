@@ -9,6 +9,7 @@ on:
       domain: { type: string, required: true, description: "Vault hostname, e.g. vault.example.com" }
       zone_name: { type: string, required: true, description: "Route 53 public hosted zone, e.g. example.com" }
       signups: { type: boolean, default: false, description: "Allow new accounts (open briefly, then redeploy without)" }
+      runner: { type: string, default: '"ubuntu-latest"', description: 'runs-on as JSON, e.g. ["self-hosted","nyo-deploy"] for a runner on your own machine (private repos only)' }
     secrets:
       aws_role_arn: { required: true, description: "IAM role GitHub OIDC may assume (aws/setup-github.sh)" }
       aws_zone_id: { required: true, description: "Route 53 hosted zone id" }
@@ -17,7 +18,7 @@ permissions: { id-token: write, contents: read }
 concurrency: { group: agent-vault-aws, cancel-in-progress: false }
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     defaults: { run: { working-directory: agent-vault/aws } }
     env: { VAULT_DOMAIN: "${{ inputs.domain }}", ZONE_NAME: "${{ inputs.zone_name }}", ZONE_ID: "${{ secrets.aws_zone_id }}", ALERT_EMAIL: "${{ secrets.alert_email }}", SIGNUPS: "${{ inputs.signups && 'true' || 'false' }}" }
     steps:
@@ -25,7 +26,8 @@ jobs:
         with: { repository: "${{ inputs.source_repo }}", ref: "${{ inputs.source_ref }}" }
       - uses: ./.github/actions/vault-aws-setup
         with: { role-arn: "${{ secrets.aws_role_arn }}", zone-id: "${{ secrets.aws_zone_id }}", domain: "${{ inputs.domain }}" }
-      - uses: docker/setup-qemu-action@v3   # image is linux/arm64
+      - uses: docker/setup-qemu-action@v3   # image is linux/arm64; an Apple-silicon runner builds it natively
+        if: runner.os == 'Linux'
       - name: cdk deploy
         run: |
           ctx=(-c zoneId="$ZONE_ID" -c signups="$SIGNUPS"); [ -n "$ALERT_EMAIL" ] && ctx+=(-c alertEmail="$ALERT_EMAIL")

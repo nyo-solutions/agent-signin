@@ -9,6 +9,7 @@ jobs:
   remove:
     uses: nyo-solutions/agent-signin/.github/workflows/vault-remove.yml@main
     with:
+      runner: ${{ vars.RUNNER || '"ubuntu-latest"' }}   # e.g. ["self-hosted","nyo-deploy"]
       domain: ${{ vars.VAULT_DOMAIN }}
       zone_name: ${{ vars.ZONE_NAME }}
       confirm: ${{ inputs.confirm }}

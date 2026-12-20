@@ -63,7 +63,7 @@ export class VaultStack extends Stack {
         // ("database is locked" on account creation). Without the scheduler, writes only happen
         // inside requests, which finish before the pause.
         JOB_POLL_INTERVAL_MS: "0",
-        LOG_LEVEL: "debug", // diagnostics: some logins hang until timeout (2026-11-06); back to "warn" once explained
+        LOG_LEVEL: "warn", // "info" or "debug" logs every request; use them only while diagnosing
         // No ADMIN_TOKEN => /admin is disabled.
       },
     });

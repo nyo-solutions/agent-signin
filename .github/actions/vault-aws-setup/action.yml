@@ -16,7 +16,8 @@ runs:
         echo "::add-mask::${{ inputs.domain }}"
         echo "::add-mask::${{ inputs.zone-id }}"
     - uses: actions/setup-node@v4
-      with: { node-version: 22, cache: npm, cache-dependency-path: agent-vault/aws/package-lock.json }
+      # The npm cache only on GitHub-hosted runners: saving it hangs on some self-hosted machines.
+      with: { node-version: 22, cache: "${{ runner.environment == 'github-hosted' && 'npm' || '' }}", cache-dependency-path: agent-vault/aws/package-lock.json }
     - uses: aws-actions/configure-aws-credentials@v4
       with: { role-to-assume: "${{ inputs.role-arn }}", aws-region: us-east-1, role-session-name: "agent-vault-${{ github.run_id }}", mask-aws-account-id: true }
     - name: Mask account id everywhere

@@ -9,6 +9,7 @@ on:
       zone_name: { type: string, required: true, description: "Route 53 public hosted zone, e.g. example.com" }
       key: { type: string, required: true, description: "S3 key, e.g. exports/vault-20261106-030000.tar.gz" }
       confirm: { type: string, required: true, description: 'Must be "restore"' }
+      runner: { type: string, default: '"ubuntu-latest"', description: 'runs-on as JSON, e.g. ["self-hosted","nyo-deploy"] for a runner on your own machine (private repos only)' }
     secrets:
       aws_role_arn: { required: true, description: "IAM role GitHub OIDC may assume (aws/setup-github.sh)" }
       aws_zone_id: { required: true, description: "Route 53 hosted zone id" }
@@ -17,7 +18,7 @@ permissions: { id-token: write, contents: read }
 concurrency: { group: agent-vault-aws, cancel-in-progress: false }
 jobs:
   restore:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     defaults: { run: { working-directory: agent-vault/aws } }
     env: { VAULT_DOMAIN: "${{ inputs.domain }}", ZONE_NAME: "${{ inputs.zone_name }}", ZONE_ID: "${{ secrets.aws_zone_id }}" }
     steps:
