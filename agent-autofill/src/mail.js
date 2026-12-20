@@ -95,7 +95,16 @@ async function awsStore(cfg) {
     },
     async getAccount(local = cfg.address) {
       const { Item } = await db.send(new GetItemCommand({ TableName, Key: { account: { S: local }, sk: { S: 'account' } } }));
-      return Item ? { address: local, label: s(Item.label), created_at: s(Item.createdAt), forwarders: list(Item.forwarders) } : null;
+      return Item ? { address: local, label: s(Item.label), created_at: s(Item.createdAt), forwarders: list(Item.forwarders), ...(Item.webhookUrl && { webhook_url: s(Item.webhookUrl), webhook_secret: s(Item.webhookSecret) }) } : null;
+    },
+    // Webhook for trusted codes (POSTed by the receiving function, signed with the secret).
+    async setWebhook(local, url, secret) {
+      await db.send(new UpdateItemCommand({
+        TableName, Key: { account: { S: local }, sk: { S: 'account' } }, ConditionExpression: 'attribute_exists(account)',
+        ...(url
+          ? { UpdateExpression: 'SET webhookUrl = :u, webhookSecret = :s', ExpressionAttributeValues: { ':u': { S: url }, ':s': { S: secret } } }
+          : { UpdateExpression: 'REMOVE webhookUrl, webhookSecret' }),
+      }));
     },
     // Trusted forwarders ("domain|authserv-id"), see agent-sms lambda-mail/receive.mjs.
     async setForwarders(local, forwarders) {

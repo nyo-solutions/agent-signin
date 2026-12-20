@@ -9,6 +9,7 @@ import { addGrant, cardGrantProblem, isWildcard, loadPolicy, normalizeOrigin, pa
 import { HOME, NATIVE_HOST_NAME, POLICY_PATH, RUN_DIR } from './paths.js';
 import { openVault } from './vaults/index.js';
 import { maskCodes, normDomain, openMail, trustReason } from './mail.js';
+import { copyLatestCodes, DEFAULT_FIELD, rules as vaultCopyRules } from './vault-copy.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXT_DIR = path.join(REPO, 'extension');
@@ -248,6 +249,86 @@ async function mail(f) {
       await m.store.setForwarders(m.cfg.address, list);
     }
     console.log(list.length ? list.map((x) => x.split('|')[0]).join('\n') : '(no trusted forwarders)');
+  } else if (sub === 'webhook') {
+    // POST trusted codes to your own HTTPS endpoint (n8n, a script, another service).
+    if (!m.cfg.address) throw new Error('no address yet: run `agent-autofill mail create --label <name>`');
+    const [action, url] = args;
+    if (action === 'set') {
+      if (!/^https:\/\/[^\s]+$/i.test(url || '')) throw new Error('usage: agent-autofill mail webhook set <https://your-endpoint>');
+      const secret = crypto.randomBytes(32).toString('hex');
+      await m.store.setWebhook(m.cfg.address, url, secret);
+      console.log(`Webhook set: ${url}\nSigning secret (shown once; keep it with your endpoint):\n${secret}\n\nEach request: header X-Agent-Mail-Signature: sha256=HMAC-SHA256(secret, "<X-Agent-Mail-Timestamp>.<body>").`);
+    } else if (action === 'remove') {
+      await m.store.setWebhook(m.cfg.address, null);
+      console.log('Webhook removed.');
+    } else if (action === 'test') {
+      const acct = await m.store.getAccount(m.cfg.address);
+      if (!acct?.webhook_url) throw new Error('no webhook set');
+      const body = JSON.stringify({ event: 'email.code', test: true, address: m.email(), received_at: new Date().toISOString(), from: 'no-reply@example.com', from_domain: 'example.com', trusted: 'test', subject: 'Test: 123456 is your code', codes: ['123456'], links: [] });
+      const ts = Math.floor(Date.now() / 1000);
+      const sig = `sha256=${crypto.createHmac('sha256', acct.webhook_secret).update(`${ts}.${body}`).digest('hex')}`;
+      const r = await fetch(acct.webhook_url, { method: 'POST', body, headers: { 'content-type': 'application/json', 'user-agent': 'agent-mail-webhook', 'x-agent-mail-timestamp': String(ts), 'x-agent-mail-signature': sig } });
+      console.log(`Sent a test event to ${acct.webhook_url}: HTTP ${r.status}`);
+    } else {
+      const acct = await m.store.getAccount(m.cfg.address);
+      console.log(acct?.webhook_url ? `Webhook: ${acct.webhook_url}` : '(no webhook)');
+      console.log('usage: agent-autofill mail webhook <set <https-url> | test | remove>');
+    }
+  } else if (sub === 'vault-copy') {
+    const [action, from, item] = args;
+    if (action === 'add') {
+      if (!from || !item) throw new Error(`usage: agent-autofill mail vault-copy add <sender domain> <vault login name> [--create [--site https://…]] [--field "${DEFAULT_FIELD}"] [--vault name]`);
+      const v = openVault(vaultName(policy, f.vault), policy.vaults[vaultName(policy, f.vault)]);
+      let found = await v.find(item);
+      if (!found && f.create) {
+        // A new login item for the codes, with the service's site so the Bitwarden extension shows it there.
+        const site = f.site ? String(f.site) : `https://${normDomain(from)}`;
+        const saved = await v.saveField({ create: true, item_type: 'login', item_name: item, uris: [site], field_kind: 'custom', field_name: f.field ? String(f.field) : DEFAULT_FIELD, field_type: 'text', value: '-', overwrite: true });
+        found = { name: saved.name, id: saved.id };
+      }
+      if (!found) throw new Error(`login "${item}" is not in the vault scope (${v.scope}); pass --create [--site https://…] to make it`);
+      await updatePolicy((p) => {
+        p.mail.vault_copy = (p.mail.vault_copy || []).filter((r) => normDomain(r.from) !== normDomain(from));
+        p.mail.vault_copy.push({ from: normDomain(from), item: found.name, ...(f.field && { field: String(f.field) }), ...(f.vault && { vault: String(f.vault) }) });
+      });
+      console.log(`Codes from ${normDomain(from)} will be copied to "${found.name}" > ${f.field || DEFAULT_FIELD}. Run it with: agent-autofill mail vault-copy run --watch (or install-agent)`);
+    } else if (action === 'remove') {
+      await updatePolicy((p) => { p.mail.vault_copy = (p.mail.vault_copy || []).filter((r) => normDomain(r.from) !== normDomain(from)); });
+      console.log(`No longer copying codes from ${normDomain(from)}.`);
+    } else if (action === 'run') {
+      const openVaultFor = (name) => { const n = vaultName(policy, name); return openVault(n, policy.vaults[n]); };
+      const once = async () => {
+        const fresh = loadPolicy();
+        await copyLatestCodes({ policy: fresh, store: m.store, openVaultFor, log: (d) => console.log(`${new Date().toISOString()} copied the ${d.from} code from ${d.email_received_at} to "${d.item}" > ${d.field}`) });
+      };
+      if (!f.watch) { await once(); return; }
+      const every = Math.max(Number(f.interval) || 10, 5) * 1000;
+      console.log(`Watching for codes every ${every / 1000}s (Ctrl-C to stop)...`);
+      for (;;) { try { await once(); } catch (e) { console.error(`${new Date().toISOString()} ${e.message}`); } await new Promise((r) => setTimeout(r, every)); }
+    } else if (action === 'install-agent' || action === 'uninstall-agent') {
+      const label = 'solutions.nyo.agent-autofill.vault-copy';
+      const plist = path.join(os.homedir(), 'Library', 'LaunchAgents', `${label}.plist`);
+      const { execFileSync } = await import('node:child_process');
+      try { execFileSync('/bin/launchctl', ['bootout', `gui/${process.getuid()}`, plist], { stdio: 'ignore' }); } catch {}
+      if (action === 'uninstall-agent') { fs.rmSync(plist, { force: true }); console.log('Stopped and removed the vault-copy agent.'); return; }
+      const log = path.join(HOME, 'vault-copy.log');
+      fs.writeFileSync(plist, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>${label}</string>
+  <key>ProgramArguments</key><array><string>${nodePath()}</string><string>${path.join(REPO, 'src', 'cli.js')}</string><string>mail</string><string>vault-copy</string><string>run</string><string>--watch</string></array>
+  <key>EnvironmentVariables</key><dict><key>AGENT_AUTOFILL_HOME</key><string>${HOME}</string><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
+  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>${log}</string><key>StandardErrorPath</key><string>${log}</string>
+</dict></plist>
+`);
+      execFileSync('/bin/launchctl', ['bootstrap', `gui/${process.getuid()}`, plist]);
+      console.log(`Installed and started (runs at login). Log: ${log}`);
+    } else {
+      const list = vaultCopyRules(policy);
+      console.log(list.length ? list.map((r) => `${r.from}  ->  "${r.item}" > ${r.field}${r.vault ? `  (vault ${r.vault})` : ''}`).join('\n') : '(no vault copies)');
+      console.log('usage: agent-autofill mail vault-copy <add <sender> <login> [--field name] | remove <sender> | run [--watch] | install-agent | uninstall-agent>');
+    }
   } else if (sub === 'delete') {
     if (!m.cfg.address) throw new Error('no address to delete');
     await m.store.deleteAccount(m.cfg.address);
@@ -255,7 +336,8 @@ async function mail(f) {
     console.log(`Deleted ${m.email()}: mail to it is now dropped.`);
   } else {
     console.log(`usage: agent-autofill mail <create [--label name] [--replace] | address | setup | list [--hours n] | confirm-gmail [--wait s]
-                          | forwarders | trust-forwarder <domain> | untrust-forwarder <domain> | delete>
+                          | forwarders | trust-forwarder <domain|address> | untrust-forwarder <domain|address>
+                          | webhook <set <https-url> | test | remove> | vault-copy <add | remove | run [--watch] | install-agent> | delete>
 
 Needs a mail section in ${POLICY_PATH}, e.g.
   mail:

@@ -110,7 +110,8 @@ agent-autofill allow --email atlassian.com https://id.atlassian.com
 Register the mailbox you forward from (`agent-autofill mail trust-forwarder example.com`, or
 `you@gmail.com` on a shared provider). A code is used only from an email that your own mailbox forwarded,
 or that came straight to the address signed by the sender's own domain, and only when its From domain is
-the sender the agent asked for. Each code is used once, and every lookup is in the audit log. Full setup,
+the sender the agent asked for. Each code is used once, and every lookup is in the audit log. Optional: a signed
+webhook to your own endpoint, or a copy of the latest code in the service's Bitwarden login (see the setup guide). Full setup,
 including the Outlook rule and Microsoft 365's external-forwarding settings:
 [agent-sms docs/mail-setup.md](https://github.com/nyo-solutions/agent-sms/blob/main/docs/mail-setup.md).
 
@@ -227,6 +228,8 @@ agent-autofill allow --details 'Test persona' https://shop.example    # contact 
 agent-autofill allow --card 'Test Visa' https://shop.example --frame https://js.stripe.com [--submit]
 agent-autofill allow --email atlassian.com https://id.atlassian.com     # emailed codes from that sender
 agent-autofill mail create | address | setup | list | confirm-gmail | forwarders | trust-forwarder <domain|address> | untrust-forwarder | delete
+agent-autofill mail webhook set <https-url> | test | remove            # POST trusted codes to your endpoint (signed)
+agent-autofill mail vault-copy add <sender> <login> [--create] | run [--watch] | install-agent   # latest code into a Bitwarden field
 agent-autofill revoke github.com [origin]
 agent-autofill doctor
 ```
