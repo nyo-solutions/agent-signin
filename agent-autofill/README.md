@@ -48,7 +48,6 @@ outcome: `added`, `replaced` or `unchanged`.
 
 - **No approval dialog**: saving only brings data into the vault, inside the configured scope (new items
   go to `save_folder`). Filling a new item on a site later still needs approval. Every save is in the audit log.
-    # save_collection: Agents     # or: new items go into this organization collection (use with scope: all)
 - **Overwriting** a different existing value needs `overwrite_allowed: true`. Default when the agent
   doesn't say: `save.overwrite_default` (or a vault's own `overwrite_default`), `false` out of the box.
   The replaced value of a password or hidden field is kept in the item's notes (last 5), so a good key
@@ -161,6 +160,7 @@ vaults:
     # item_types: [login, identity, card]   # default [login, identity]; add card to fill payment cards. Notes and SSH keys can't be enabled
     # exclude_fields: [code]        # e.g. never read card security codes
     # save_folder: ai               # where fill_signup saves new logins (default: first folder)
+    # save_collection: Agents       # or: new items go into this organization collection (use with scope: all)
 default_vault: bitwarden
 cdp:
   allowed_hosts: [127.0.0.1, localhost, "::1"]
