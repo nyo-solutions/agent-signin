@@ -117,3 +117,12 @@ test('fill_email_code', { skip: !chromium && 'Playwright Chromium not installed'
   for (const c of ['482913', '000000', '771204']) assert.ok(!log.includes(c), 'code in audit log');
   assert.match(log, /"action":"email_code".*"result":"filled"/);
 });
+
+test('cli: allow --email <sender> <origin> (the documented form)', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aam-cli-'));
+  fs.writeFileSync(path.join(home, 'policy.yaml'), 'vaults:\n  ci:\n    type: env\n');
+  const out = execFileSync(process.execPath, [path.join(REPO, 'src/cli.js'), 'allow', '--email', 'shop.example', 'https://id.shop.example'], { env: { ...process.env, AGENT_AUTOFILL_HOME: home }, encoding: 'utf8' });
+  assert.match(out, /approved email codes from shop\.example for https:\/\/id\.shop\.example/);
+  assert.match(fs.readFileSync(path.join(home, 'policy.yaml'), 'utf8'), /kind: email[\s\S]*item: shop\.example/);
+});

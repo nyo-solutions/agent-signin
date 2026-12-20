@@ -89,6 +89,8 @@ async function doctor() {
 }
 
 async function allow(f) {
+  // `allow --email atlassian.com https://…`: the parser reads the sender as --email's value.
+  if (typeof f.email === 'string') f._.unshift(f.email);
   const [login, ...origins] = f._;
   if (!login || !origins.length) throw new Error('usage: agent-autofill allow <login|*> <origin...> [--signup | --details | --card | --email] [--frame origin,...] [--submit | --no-submit] [--visible-secrets] [--vault name] [--hours n]   (--email: the first argument is a sender domain whose emailed codes may be typed into those sites; --signup / --details: the item is an identity, for fill_signup / fill_details; --card: a payment card, exact sites only, no submit unless --submit; --frame: iframes on the site that hold the fields; --visible-secrets: hidden custom fields may go into visible text inputs)');
   if (f.email) {
