@@ -60,7 +60,8 @@ export function parsePattern(pattern) {
 }
 
 export function normalizeOrigin(urlOrOrigin) {
-  const o = new URL(urlOrOrigin).origin;
+  let o;
+  try { o = new URL(urlOrOrigin).origin; } catch { throw new Error(`"${urlOrOrigin}" is not a URL${urlOrOrigin ? '' : ': the page has no URL yet (still loading?), try again'}`); }
   if (o === 'null') throw new Error(`"${urlOrOrigin}" has no web origin`);
   return o;
 }

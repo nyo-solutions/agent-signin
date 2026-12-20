@@ -107,10 +107,11 @@ async function cdpEval(endpoint, urlPart, expr) {
 }
 async function openPage(endpoint, url) {
   await fetch(`${endpoint}/json/new?${encodeURI(url)}`, { method: 'PUT' });
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; i < 150; i++) {
     if ((await cdpEval(endpoint, url, 'document.readyState').catch(() => '')) === 'complete') return;
     await new Promise((r) => setTimeout(r, 100));
   }
+  throw new Error(`test page did not load: ${url}`);
 }
 
 const generated = []; // passwords the site received from signups; must never appear in tool output

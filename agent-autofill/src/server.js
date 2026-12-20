@@ -7,7 +7,8 @@ import { DETAIL_KINDS, fillDetails, fillEmailCode, fillLogin, fillSignup, listEm
 const server = new McpServer({ name: 'agent-autofill', version: '0.1.0' });
 
 const ok = (v) => ({ content: [{ type: 'text', text: JSON.stringify(v, null, 2) }] });
-const fail = (e) => ({ isError: true, content: [{ type: 'text', text: String(e?.message || e) }] });
+// AGENT_AUTOFILL_DEBUG=1 adds the stack trace (no secret values are ever in errors).
+const fail = (e) => ({ isError: true, content: [{ type: 'text', text: process.env.AGENT_AUTOFILL_DEBUG && e?.stack ? e.stack : String(e?.message || e) }] });
 const wrap = (fn) => async (args) => { try { return ok(await fn(args)); } catch (e) { return fail(e); } };
 
 server.registerTool('list_logins', {
