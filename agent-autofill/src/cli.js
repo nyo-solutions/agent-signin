@@ -177,11 +177,13 @@ Gmail (web):
      or Has the words: "verification code" > Create filter > Forward it to: ${addr}
 
 Outlook / Microsoft 365 (web):
-  1. Settings > Mail > Rules > Add new rule. Condition: From (the services you want) or Subject includes "code".
-     Action: Forward to ${addr}
-  2. Microsoft 365 blocks forwarding outside your organization by default. An admin allows it once:
-     Microsoft Defender > Policies > Anti-spam > Outbound policy > Automatic forwarding rules: On
-     (or a custom outbound policy for just your mailbox).
+  1. Settings > Mail > Rules > Add new rule. Condition: Subject includes code, verif, OTP, one-time, passcode,
+     sign in (or From: the services you want). Action: Redirect to ${addr}
+     Use Redirect, not Forward: Forward re-sends the email from you, which drops the sender's signature, so the
+     code would be ignored. The email stays in your inbox either way.
+  2. Microsoft 365 blocks forwarding outside your organization by default. An admin allows it for this mailbox:
+     Microsoft Defender > Threat policies > Anti-spam > Create policy > Outbound, applied to this mailbox,
+     Automatic forwarding rules: On.
 
 You can also enter ${addr} directly in sign-up forms. Only mail signed by the real sender is ever used.
 `;
