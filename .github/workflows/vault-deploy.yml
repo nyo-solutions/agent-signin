@@ -28,6 +28,11 @@ jobs:
         with: { role-arn: "${{ secrets.aws_role_arn }}", zone-id: "${{ secrets.aws_zone_id }}", domain: "${{ inputs.domain }}" }
       - uses: docker/setup-qemu-action@v3   # image is linux/arm64; an Apple-silicon runner builds it natively
         if: runner.os == 'Linux'
+      - name: Docker login without the macOS Keychain (self-hosted runners)
+        if: runner.environment == 'self-hosted'
+        run: |
+          mkdir -p "$RUNNER_TEMP/docker" && echo '{"auths":{}}' > "$RUNNER_TEMP/docker/config.json"
+          echo "DOCKER_CONFIG=$RUNNER_TEMP/docker" >> "$GITHUB_ENV"
       - name: cdk deploy
         run: |
           ctx=(-c zoneId="$ZONE_ID" -c signups="$SIGNUPS"); [ -n "$ALERT_EMAIL" ] && ctx+=(-c alertEmail="$ALERT_EMAIL")
