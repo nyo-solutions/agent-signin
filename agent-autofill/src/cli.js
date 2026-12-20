@@ -181,9 +181,10 @@ Outlook / Microsoft 365 (web):
      sign in (or From: the services you want). Action: Redirect to ${addr}
      Use Redirect, not Forward: Forward re-sends the email from you, which drops the sender's signature, so the
      code would be ignored. The email stays in your inbox either way.
-  2. Microsoft 365 blocks forwarding outside your organization by default. An admin allows it for this mailbox:
-     Microsoft Defender > Threat policies > Anti-spam > Create policy > Outbound, applied to this mailbox,
-     Automatic forwarding rules: On.
+  2. Microsoft 365 blocks forwarding outside your organization by default. An admin allows it only to this domain:
+     Exchange admin center > Remote domains > add ${addr.split('@')[1]} (Allow automatic forwarding), set the
+     Default (*) entry to not allow automatic forwarding, then Microsoft Defender > Anti-spam > outbound policy
+     (Default) > Automatic forwarding rules: On.
 
 You can also enter ${addr} directly in sign-up forms. Only mail signed by the real sender is ever used.
 `;
