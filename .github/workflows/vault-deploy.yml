@@ -29,10 +29,27 @@ jobs:
       - uses: docker/setup-qemu-action@v3   # image is linux/arm64; an Apple-silicon runner builds it natively
         if: runner.os == 'Linux'
       - name: Docker login without the macOS Keychain (self-hosted runners)
+        # A background runner can't use the Keychain, and Docker on macOS falls back to it whenever no
+        # credential store is set. This helper keeps the registry login in a file in the run's temp folder.
         if: runner.environment == 'self-hosted'
         run: |
-          mkdir -p "$RUNNER_TEMP/docker" && echo '{"auths":{}}' > "$RUNNER_TEMP/docker/config.json"
-          echo "DOCKER_CONFIG=$RUNNER_TEMP/docker" >> "$GITHUB_ENV"
+          D="$RUNNER_TEMP/docker"; mkdir -p "$D/bin"
+          cat > "$D/bin/docker-credential-runfile" <<'HELPER'
+          #!/usr/bin/env node
+          const fs = require('fs'), p = require('path').join(process.env.RUNNER_TEMP || '/tmp', 'docker', 'creds.json');
+          const db = fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : {};
+          let input = ''; process.stdin.on('data', (d) => (input += d)).on('end', () => {
+            const cmd = process.argv[2];
+            if (cmd === 'store') { const c = JSON.parse(input); db[c.ServerURL] = c; fs.writeFileSync(p, JSON.stringify(db), { mode: 0o600 }); }
+            else if (cmd === 'get') { const c = db[input.trim()]; if (!c) { process.stdout.write('credentials not found in native keychain'); process.exit(1); } process.stdout.write(JSON.stringify(c)); }
+            else if (cmd === 'erase') { delete db[input.trim()]; fs.writeFileSync(p, JSON.stringify(db), { mode: 0o600 }); }
+            else if (cmd === 'list') { process.stdout.write(JSON.stringify(Object.fromEntries(Object.entries(db).map(([k, v]) => [k, v.Username])))); }
+          });
+          HELPER
+          sed -i '' 's/^          //' "$D/bin/docker-credential-runfile"; chmod 700 "$D/bin/docker-credential-runfile"
+          echo '{"auths":{},"credsStore":"runfile"}' > "$D/config.json"
+          echo "DOCKER_CONFIG=$D" >> "$GITHUB_ENV"
+          echo "$D/bin" >> "$GITHUB_PATH"
       - name: cdk deploy
         run: |
           ctx=(-c zoneId="$ZONE_ID" -c signups="$SIGNUPS"); [ -n "$ALERT_EMAIL" ] && ctx+=(-c alertEmail="$ALERT_EMAIL")
