@@ -90,3 +90,13 @@ test('card grants: exact sites and one card only, even when written by hand', ()
   assert.equal(findGrant(policy, { vault: 'v', itemId: 'c1', origin: 'https://shop.example' }), undefined, 'a card grant is not a login grant');
   assert.ok(findGrant(policy, { vault: 'v', itemId: 'p1', origin: 'https://a.example', kind: 'identity' }), 'identity details grants may use wildcards');
 });
+
+test('email-code grants must name one sender domain', () => {
+  const policy = { grants: [
+    { kind: 'email', vault: 'mail', item: 'shop.example', origins: ['https://shop.example'] },
+    { kind: 'email', vault: 'mail', item: '*', origins: ['https://other.example'] },
+  ] };
+  assert.ok(findGrant(policy, { vault: 'mail', itemId: 'shop.example', origin: 'https://shop.example', kind: 'email' }));
+  assert.equal(findGrant(policy, { vault: 'mail', itemId: 'any.example', origin: 'https://other.example', kind: 'email' }), undefined, 'item "*" email grant ignored');
+  assert.equal(findGrant(policy, { vault: 'mail', itemId: 'shop.example', origin: 'https://shop.example' }), undefined, 'an email grant is not a login grant');
+});

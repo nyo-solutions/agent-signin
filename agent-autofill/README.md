@@ -15,10 +15,12 @@ agent ──fill_login("github.com", tab 123)──▶ MCP server ──secret�
 | Tool | What it does |
 |---|---|
 | `list_logins` | login, identity and card names, saved sites, card brands, approved origins, which fields exist. No secrets, card numbers or personal details. |
-| `request_authorization` | shows **you** a macOS dialog (Deny / Allow 1 hour / Always allow) for a `login` (sign in), an `identity` (sign up, or `identity_use: "details"` to fill contact/address forms) or a `card` (checkout). Your answer is written to the allow-list. The agent cannot approve. |
+| `request_authorization` | shows **you** a macOS dialog (Deny / Allow 1 hour / Always allow) for a `login` (sign in), an `identity` (sign up, or `identity_use: "details"` to fill contact/address forms), a `card` (checkout) or `email_from` (a sender's emailed codes). Your answer is written to the allow-list. The agent cannot approve. |
 | `fill_login` | fills username / password / TOTP and **custom vault fields** (API keys, client ids and secrets, certificates, checkboxes) into a page and optionally submits. Refuses unless the page's real origin is approved for that login. |
 | `save_from_page` | saves a value shown on a page (API key, client secret, generated password, 2FA secret) straight into the vault: the agent points at the element, the value never passes through it. Creates an item or adds to an existing one; replacing a different value needs `overwrite_allowed` (default configurable). No approval needed. |
 | `fill_details` | fills checkout, shipping, billing and contact forms from an identity and/or a payment card: name, email, phone, address, and card holder, number, expiry (one `MM/YY` box or month/year dropdowns, formatted as the form expects) and security code. Card fields inside a payment provider's iframe (e.g. `https://js.stripe.com`) are filled only if you approved that frame origin. Doesn't submit a card form unless the approval allows it. Never ticks terms/consent boxes. |
+| `fill_email_code` | waits for a verification email from a sender (e.g. `atlassian.com`) at your [email-code address](#email-verification-codes) and types its code into the page, one box or a row of one-digit boxes. Uses only emails the sender's own domain signed (DKIM), each code once. Returns "filled", never the code. Needs an `email_from` approval for the site. |
+| `my_email_address` / `list_email_codes` | your email-code address; recent emails there (time, sender, signed or not, subject with codes masked). Never codes or links. |
 | `fill_signup` | fills a registration form from an identity (name, email, username, phone, company, address, country dropdowns) plus a password, and optionally submits. By default it generates a strong password and **saves it to the vault as a new login before typing it**, then approves that login for the site so the agent can sign in later with `fill_login`. Or it reuses an approved existing login (`credentials: { login }`). Never ticks terms/consent boxes. |
 
 ### Saving values from a page (`save_from_page`)
@@ -82,6 +84,30 @@ vault; logins generated there live in memory for the run.
 
 If the form's own validation blocks the submit (say, a username in an email-only field), the result says
 `submitted: false` and names the rejected field.
+
+### Email verification codes
+
+For sites that email a code. The [`AgentMail` stack in agent-sms](https://github.com/nyo-solutions/agent-sms/blob/main/docs/mail-setup.md)
+receives mail on a subdomain you own; each user gets a random, long-lived address and forwards
+verification emails to it (a Gmail filter or an Outlook rule), or enters it in sign-up forms.
+
+```yaml
+# policy.yaml
+mail:
+  domain: in.example.com   # the stack's receiving domain
+  profile: default         # optional AWS profile that can read the agent-mail table
+```
+
+```bash
+agent-autofill mail create --label noy   # your address + forwarding steps (Gmail, Outlook / Microsoft 365)
+agent-autofill mail confirm-gmail        # shows Gmail's forwarding confirmation code, signed by Google
+agent-autofill mail list                 # recent mail, codes masked
+agent-autofill allow --email atlassian.com https://id.atlassian.com
+```
+
+A code is used only when the email's From domain is the sender asked for and that domain's own DKIM
+signature verified, so a forged "Atlassian" email is ignored. Each code is used once, and every
+lookup is in the audit log.
 
 ## Channels
 
@@ -194,6 +220,8 @@ agent-autofill allow '*' 'http://localhost:*'   # every login, any local port
 agent-autofill allow --signup 'Test persona' 'https://*.sara.test'   # sign-ups with an identity
 agent-autofill allow --details 'Test persona' https://shop.example    # contact / address forms
 agent-autofill allow --card 'Test Visa' https://shop.example --frame https://js.stripe.com [--submit]
+agent-autofill allow --email atlassian.com https://id.atlassian.com     # emailed codes from that sender
+agent-autofill mail create | address | setup | list | confirm-gmail | delete
 agent-autofill revoke github.com [origin]
 agent-autofill doctor
 ```

@@ -31,6 +31,16 @@ repository (Security tab), not in public issues. We aim to answer within a few w
   For hard isolation, give agents their **own vault account** that only receives the items you share
   with it (for example an organization collection), and keep personal items, and any cards you don't want agents to use, in your own account.
 
+## Email verification codes (agent-autofill `fill_email_code`)
+
+- Codes are used only from emails whose From domain is the requested sender and whose DKIM signature by
+  that domain verified (recorded by the receiving function). Unsigned or forged emails are ignored and counted
+  in the error, so the user can see something tried.
+- Each sender needs the user's approval per site (`email_from` grants name one sender domain; `"*"` is ignored).
+- The code goes from the mail store to the page; results, `list_email_codes` and the audit log never contain it.
+- A used code is remembered locally and never typed twice.
+- Anyone who can read the agent-mail table or bucket can read the last day of received mail.
+
 ## Deployments (agent-vault)
 
 Run the vault workflows from a **private** ops repo (see `agent-vault/ops-template`): GitHub Actions logs

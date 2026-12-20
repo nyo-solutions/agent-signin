@@ -91,14 +91,16 @@ const live = (g, now) => !g.expires_at || new Date(g.expires_at).getTime() > now
 
 // kind "login" (default; grants without a kind are login grants), "signup" (item = identity, for fill_signup),
 // "identity" (item = identity, for fill_details) or "card" (item = payment card, for fill_details).
-export const KINDS = ['login', 'signup', 'identity', 'card'];
+export const KINDS = ['login', 'signup', 'identity', 'card', 'email'];
 const kindOf = (g) => g.kind || 'login';
 // Card approvals are only honoured for one named card on exact sites, even if the file was edited by hand.
 export const cardGrantProblem = (g) =>
   g.item === '*' ? 'a card approval must name one card, not "*"'
     : g.origins.some(isWildcard) ? 'a card approval must list exact sites, not wildcards'
       : null;
-const honoured = (g) => kindOf(g) !== 'card' || !cardGrantProblem(g);
+// Email-code approvals must name one sender domain.
+const emailGrantProblem = (g) => (g.item === '*' || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(String(g.item)) ? 'an email-code approval must name one sender domain' : null);
+const honoured = (g) => (kindOf(g) === 'card' ? !cardGrantProblem(g) : kindOf(g) === 'email' ? !emailGrantProblem(g) : true);
 
 export function findGrant(policy, { vault, itemId, origin, kind = 'login', now = Date.now() }) {
   return policy.grants.find(

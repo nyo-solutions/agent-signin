@@ -2,7 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { DETAIL_KINDS, fillDetails, fillLogin, fillSignup, listLogins, requestAuthorization, saveFromPage } from './core.js';
+import { DETAIL_KINDS, fillDetails, fillEmailCode, fillLogin, fillSignup, listEmailCodes, listLogins, myEmailAddress, requestAuthorization, saveFromPage } from './core.js';
 
 const server = new McpServer({ name: 'agent-autofill', version: '0.1.0' });
 
@@ -21,13 +21,14 @@ server.registerTool('request_authorization', {
   title: 'Ask the user to approve a login for a site',
   description:
     "Ask the user to approve using a vault login (to sign in), an identity (to sign up, or to fill contact / address details) or a payment card (to fill a checkout form) on one or more sites. A dialog appears on the user's screen; their answer is saved to their allow-list. Only the user can approve: you cannot answer the dialog, and the result tells you what they chose. " +
-    'Pass exactly one of login, identity or card. Origins are exact (https://app.example.com) or wildcards: "https://*.example.com", "http://localhost:*", "https://*", or "*" for any site. "*" as login or identity asks for all of them in the vault scope. ' +
+    'Pass exactly one of login, identity, card or email_from. email_from (a sender domain such as atlassian.com) approves typing that sender\'s emailed verification codes (fill_email_code) into the given sites. Origins are exact (https://app.example.com) or wildcards: "https://*.example.com", "http://localhost:*", "https://*", or "*" for any site. "*" as login or identity asks for all of them in the vault scope. ' +
     'Cards: one named card and exact sites only (no wildcards), allow_submit defaults to false; if the card form sits in a payment provider\'s iframe (e.g. https://js.stripe.com), list that frame\'s origin in frame_origins. Request the narrowest scope that does the job. If denied, do not ask again unless the user tells you to.',
   inputSchema: {
     login: z.string().optional().describe('Login name or id from list_logins, or "*" for all (to sign in)'),
     identity: z.string().optional().describe('Identity name or id from list_logins, or "*" for all (to sign up, or fill details)'),
     identity_use: z.enum(['signup', 'details']).optional().describe('With identity: "signup" (fill_signup, default) or "details" (fill_details: contact / shipping / billing forms)'),
     card: z.string().optional().describe('Payment card name or id from list_logins (to fill a checkout form)'),
+    email_from: z.string().optional().describe('Sender domain whose emailed verification codes may be typed into the sites (fill_email_code), e.g. atlassian.com'),
     frame_origins: z.array(z.string()).optional().describe('Exact origins of iframes on the site that hold the form fields, e.g. a payment provider\'s card frame (identity details and cards only)'),
     origins: z.array(z.string()).min(1).describe('Sites to approve (origin, URL or wildcard pattern)'),
     allow_submit: z.boolean().optional().describe('Allow the fill tool to submit the form (default true; false for cards, where submitting can pay)'),
@@ -125,5 +126,38 @@ server.registerTool('save_from_page', {
     vault: z.string().optional(),
   },
 }, wrap((a) => saveFromPage(a)));
+
+server.registerTool('my_email_address', {
+  title: "The user's address for verification-code emails",
+  description: 'The email address whose incoming verification codes fill_email_code can read. Use it in sign-up forms that should send codes there, or tell the user to forward verification emails from their own mailbox to it.',
+  inputSchema: {},
+}, wrap(() => myEmailAddress()));
+
+server.registerTool('list_email_codes', {
+  title: 'List recent verification emails (no codes)',
+  description: 'Recent emails received at the user\'s verification address: when, sender domain, whether the sender signed it, the subject with any codes masked, and whether it holds a code or link. Never returns codes or links; use fill_email_code to use one.',
+  inputSchema: {
+    within: z.string().optional().describe('How far back, e.g. 30m or 2h (default 1h)'),
+    from: z.string().optional().describe('Only this sender domain'),
+  },
+}, wrap((a) => listEmailCodes(a)));
+
+server.registerTool('fill_email_code', {
+  title: 'Type an emailed verification code into the page',
+  description:
+    'Wait for a verification email from a sender and type its code into the page; you only get back that it was filled, never the code. ' +
+    'Only emails that the sender\'s own domain signed (DKIM) are used, so forged emails are ignored; a code is used once. ' +
+    'Trigger the email first (e.g. click "Send code"), then call this; it waits up to wait_seconds for the email. ' +
+    'field "auto" finds the code box, including a row of one-digit boxes. Same target options as fill_login. ' +
+    'Refuses unless the user approved this sender\'s codes for the page\'s real origin (request_authorization with email_from).',
+  inputSchema: {
+    from: z.string().describe('Sender domain, e.g. atlassian.com (subdomains such as id.atlassian.com match)'),
+    target: TARGET,
+    within: z.string().optional().describe('Only emails received in this window, e.g. 10m (default)'),
+    wait_seconds: z.number().int().min(0).max(300).optional().describe('How long to wait for the email to arrive (default 90)'),
+    field: selector.optional().describe('Code input: CSS selector, XPath, or "auto" (default)'),
+    submit: z.union([z.boolean(), z.string()]).optional().describe('true = submit the form, or a selector of the button to click'),
+  },
+}, wrap((a) => fillEmailCode(a)));
 
 await server.connect(new StdioServerTransport());

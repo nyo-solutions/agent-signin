@@ -10,6 +10,10 @@ import { openVault } from './vaults/index.js';
 import { generatePassword } from './password.js';
 import { CARD_KINDS, cardFillValues } from './vaults/card-fields.js';
 import { IDENTITY_FIELDS } from './vaults/identity-fields.js';
+import { maskCodes, normDomain, openMail, verifiedFrom } from './mail.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { RUN_DIR } from './paths.js';
 
 const vaultLabel = (name, v) => `${name}, ${v.scope}`;
 
@@ -66,8 +70,9 @@ export async function listLogins() {
 
 const ITEM_WORD = { login: 'login', signup: 'identity', identity: 'identity', card: 'card' };
 
-export async function requestAuthorization({ login, identity, card, identity_use = 'signup', vault, origins, frame_origins = [], allow_submit, allow_visible_secrets = false, reason }) {
-  if ([login, identity, card].filter(Boolean).length !== 1) throw new Error('pass exactly one of login (to sign in), identity (to sign up or fill details) or card (to fill a payment card)');
+export async function requestAuthorization({ login, identity, card, email_from, identity_use = 'signup', vault, origins, frame_origins = [], allow_submit, allow_visible_secrets = false, reason }) {
+  if ([login, identity, card, email_from].filter(Boolean).length !== 1) throw new Error('pass exactly one of login (to sign in), identity (to sign up or fill details), card (to fill a payment card) or email_from (to fill email verification codes from that sender)');
+  if (email_from) return authorizeEmail({ email_from, origins, allow_submit, reason });
   if (!['signup', 'details'].includes(identity_use)) throw new Error('identity_use must be "signup" or "details"');
   const kind = login ? 'login' : card ? 'card' : identity_use === 'details' ? 'identity' : 'signup';
   const word = ITEM_WORD[kind];
@@ -411,3 +416,129 @@ export async function saveFromPage({ target, xpath, attribute, vault, create, it
 }
 
 export { originMatches };
+
+// ---- Email verification codes (fill_email_code) -------------------------------------------
+// A grant of kind "email" names a sender domain (item) and the sites its codes may be typed into.
+const EMAIL_VAULT = 'mail';
+const dur = (v, dflt) => {
+  if (v == null) return dflt;
+  const m = /^(\d+)\s*(s|m|h)?$/.exec(String(v).trim());
+  if (!m) throw new Error(`"${v}" is not a duration like 90s, 10m or 1h`);
+  return Number(m[1]) * { s: 1000, m: 60_000, h: 3_600_000 }[m[2] || 's'];
+};
+
+async function authorizeEmail({ email_from, origins, allow_submit = true, reason }) {
+  const sender = normDomain(email_from);
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(sender)) throw new Error(`email_from must be a sender domain such as atlassian.com, not "${email_from}"`);
+  const policy = loadPolicy();
+  const mail = await openMail(policy);
+  const pats = origins.map((o) => (isWildcard(o) ? o : normalizeOrigin(o)));
+  pats.forEach(parsePattern);
+  if (pats.some((p) => p === '*' || /^[a-z]+:\/\/\*$/.test(p))) throw new Error('email codes need the site(s) they are for, not any site');
+  const covered = (pol) => pats.every((p) => !isWildcard(p) && matchingGrants(pol, { vault: EMAIL_VAULT, itemId: sender, origin: p, kind: 'email' }).some((g) => !allow_submit || g.allow_submit));
+  if (covered(policy)) return { approved: true, already: true, email_from: sender, origins: pats };
+  return withLock('dialog', async () => {
+    if (covered(loadPolicy())) return { approved: true, already: true, email_from: sender, origins: pats };
+    const answer = await askUser({ purpose: 'email', itemName: sender, vaultLabel: mail.email() || mail.cfg.domain, origins: pats, allowSubmit: allow_submit, reason });
+    audit({ action: 'authorize', kind: 'email', item: sender, origins: pats, answer });
+    if (answer === 'deny') return { approved: false, message: 'The user denied this request. Do not retry unless the user asks you to.' };
+    await updatePolicy((fresh) => {
+      pruneExpired(fresh);
+      addGrant(fresh, {
+        kind: 'email', vault: EMAIL_VAULT, item: sender, item_name: sender, origins: pats, allow_submit,
+        ...(answer === 'hour' && { expires_at: new Date(Date.now() + 3600_000).toISOString() }),
+        approved_at: new Date().toISOString(), approved_via: 'dialog',
+      });
+    });
+    return { approved: true, email_from: sender, origins: pats, allow_submit, ...(answer === 'hour' && { expires_in: '1 hour' }) };
+  }, { timeoutMs: 15 * 60_000, staleMs: 5 * 60_000 });
+}
+
+// Codes already typed somewhere, so a retry never reuses an old one.
+const USED = () => path.join(RUN_DIR, 'email-codes-used.json');
+const usedIds = () => { try { return new Set(JSON.parse(fs.readFileSync(USED(), 'utf8'))); } catch { return new Set(); } };
+const markUsed = (id) => withLock('email-used', async () => {
+  const ids = [...usedIds(), id].slice(-500);
+  fs.mkdirSync(RUN_DIR, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(USED(), JSON.stringify(ids), { mode: 0o600 });
+});
+
+export async function myEmailAddress() {
+  const policy = loadPolicy();
+  const mail = await openMail(policy);
+  if (!mail.cfg.address) throw new Error('no email address yet: the user runs `agent-autofill mail create --label <name>`');
+  return { address: mail.email(), hint: 'Mail forwarded to this address can be read by fill_email_code. Sign-up forms can use it directly too.' };
+}
+
+export async function listEmailCodes({ within = '1h', from } = {}) {
+  const policy = loadPolicy();
+  const mail = await openMail(policy);
+  if (!mail.cfg.address) throw new Error('no email address yet: the user runs `agent-autofill mail create --label <name>`');
+  const msgs = await mail.store.messages({ since: Date.now() - dur(within, 3_600_000) });
+  const used = usedIds();
+  return {
+    address: mail.email(),
+    emails: msgs.filter((m) => !from || verifiedFrom(m, from) || normDomain(m.fromDomain).endsWith(normDomain(from))).slice(0, 20).map((m) => ({
+      received_at: new Date(m.receivedAt).toISOString(),
+      from_domain: m.fromDomain,
+      signed_by_sender: Boolean(m.fromAligned),
+      subject: maskCodes(m.subject, m.codes),
+      has_code: m.codes.length > 0,
+      has_link: m.links.length > 0,
+      used: used.has(m.id),
+    })),
+    hint: 'Codes are never shown. Use fill_email_code with from: <sender domain> to type the newest one into the page.',
+  };
+}
+
+export async function fillEmailCode({ from, target, within = '10m', wait_seconds = 90, field = 'auto', submit = false }) {
+  const sender = normDomain(from);
+  if (!sender) throw new Error('from is required: the sender domain, e.g. atlassian.com');
+  const policy = loadPolicy();
+  const mail = await openMail(policy);
+  if (!mail.cfg.address) throw new Error('no email address yet: the user runs `agent-autofill mail create --label <name>`');
+
+  // 1. Real page origin, and the user's approval of this sender's codes for it.
+  const resolved = await resolveTarget(target, policy);
+  const origin = normalizeOrigin(resolved.url);
+  const grants = matchingGrants(policy, { vault: EMAIL_VAULT, itemId: sender, origin, kind: 'email' });
+  if (!grants.length) {
+    audit({ action: 'email_code', from: sender, origin, result: 'not-approved' });
+    throw new Error(`codes from ${sender} are not approved for ${origin}. Call request_authorization with email_from "${sender}" and origin "${origin}"; the user decides.`);
+  }
+  if (submit && !grants.some((g) => g.allow_submit)) throw new Error(`the approval for ${sender} codes on ${origin} does not allow submitting; fill without submit`);
+
+  // 2. Wait for the newest unused code that the sender itself signed.
+  const since = Date.now() - dur(within, 600_000);
+  const deadline = Date.now() + Math.min(Math.max(Number(wait_seconds) || 0, 0), 300) * 1000;
+  let pick;
+  let unsigned = 0;
+  for (;;) {
+    const used = usedIds();
+    const msgs = await mail.store.messages({ since });
+    const fromSender = msgs.filter((m) => sameOrSubOf(m.fromDomain, sender));
+    unsigned = fromSender.filter((m) => !verifiedFrom(m, sender)).length;
+    pick = fromSender.find((m) => verifiedFrom(m, sender) && m.codes.length && !used.has(m.id));
+    if (pick || Date.now() >= deadline) break;
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  if (!pick) {
+    audit({ action: 'email_code', from: sender, origin, result: 'no-code', unsigned });
+    throw new Error(`no new code from ${sender} arrived at ${mail.email()} in the last ${within}${unsigned ? ` (${unsigned} email(s) claiming to be from ${sender} were ignored: not signed by ${sender})` : ''}. Check that the code was sent to this address or forwarded to it, then try again.`);
+  }
+
+  // 3. Straight into the page.
+  const req = { expectedOrigin: origin, fields: [{ kind: 'otp', selector: field, value: pick.codes[0] }], submit };
+  let result;
+  try {
+    result = await sendFill(target, resolved, req, policy);
+  } finally {
+    req.fields[0].value = undefined;
+  }
+  if (result?.ok) await markUsed(pick.id);
+  audit({ action: 'email_code', from: sender, origin, channel: target.type, result: result?.ok ? 'filled' : 'failed', submitted: result?.submitted, received_at: new Date(pick.receivedAt).toISOString() });
+  if (!result?.ok) throw new Error(result?.error || 'fill failed');
+  return { ...result, from: sender, email_received_at: new Date(pick.receivedAt).toISOString(), ...(resolved.tab_id != null && { tab_id: resolved.tab_id, profile: resolved.profile }), ...(resolved.target_id && { target_id: resolved.target_id }) };
+}
+
+const sameOrSubOf = (d, sender) => { const x = normDomain(d); return x === sender || x.endsWith(`.${sender}`); };

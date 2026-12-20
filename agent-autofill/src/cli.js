@@ -8,6 +8,7 @@ import { connectedProfiles } from './channels/extension.js';
 import { addGrant, cardGrantProblem, isWildcard, loadPolicy, normalizeOrigin, parsePattern, pruneExpired, updatePolicy, vaultName } from './policy.js';
 import { HOME, NATIVE_HOST_NAME, POLICY_PATH, RUN_DIR } from './paths.js';
 import { openVault } from './vaults/index.js';
+import { maskCodes, normDomain, openMail } from './mail.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXT_DIR = path.join(REPO, 'extension');
@@ -89,7 +90,21 @@ async function doctor() {
 
 async function allow(f) {
   const [login, ...origins] = f._;
-  if (!login || !origins.length) throw new Error('usage: agent-autofill allow <login|*> <origin...> [--signup | --details | --card] [--frame origin,...] [--submit | --no-submit] [--visible-secrets] [--vault name] [--hours n]   (--signup / --details: the item is an identity, for fill_signup / fill_details; --card: a payment card, exact sites only, no submit unless --submit; --frame: iframes on the site that hold the fields; --visible-secrets: hidden custom fields may go into visible text inputs)');
+  if (!login || !origins.length) throw new Error('usage: agent-autofill allow <login|*> <origin...> [--signup | --details | --card | --email] [--frame origin,...] [--submit | --no-submit] [--visible-secrets] [--vault name] [--hours n]   (--email: the first argument is a sender domain whose emailed codes may be typed into those sites; --signup / --details: the item is an identity, for fill_signup / fill_details; --card: a payment card, exact sites only, no submit unless --submit; --frame: iframes on the site that hold the fields; --visible-secrets: hidden custom fields may go into visible text inputs)');
+  if (f.email) {
+    // agent-autofill allow --email <sender domain> <origin...>: emailed codes from that sender may be typed there.
+    const sender = normDomain(login);
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(sender)) throw new Error('--email takes a sender domain, e.g. atlassian.com');
+    const pats = origins.map((o) => (isWildcard(o) ? o : normalizeOrigin(o)));
+    pats.forEach(parsePattern);
+    await updatePolicy((fresh) => {
+      pruneExpired(fresh);
+      addGrant(fresh, { kind: 'email', vault: 'mail', item: sender, item_name: sender, origins: pats, allow_submit: !f['no-submit'],
+        ...(f.hours && { expires_at: new Date(Date.now() + Number(f.hours) * 3600_000).toISOString() }), approved_at: new Date().toISOString(), approved_via: 'cli' });
+    });
+    console.log(`approved email codes from ${sender} for ${pats.join(', ')}${f['no-submit'] ? ' [no submit]' : ''}`);
+    return;
+  }
   const kind = f.card ? 'card' : f.details ? 'identity' : f.signup ? 'signup' : 'login';
   const word = { login: 'login', signup: 'identity', identity: 'identity', card: 'card' }[kind];
   const policy = loadPolicy();
@@ -150,11 +165,78 @@ function list() {
   }
 }
 
+// ---- mail: the user's address for verification-code emails ----
+const FORWARD_GUIDE = (addr) => `
+Forward verification emails to ${addr}
+
+Gmail (web):
+  1. Settings (gear) > See all settings > Forwarding and POP/IMAP > Add a forwarding address: ${addr}
+  2. Gmail sends a confirmation code there. Run \`agent-autofill mail confirm-gmail\` and enter the code it shows.
+  3. Do NOT turn on "Forward a copy of incoming mail" (that forwards everything). Instead create a filter:
+     Search options > From: the services you want (e.g. atlassian.com OR id.atlassian.com),
+     or Has the words: "verification code" > Create filter > Forward it to: ${addr}
+
+Outlook / Microsoft 365 (web):
+  1. Settings > Mail > Rules > Add new rule. Condition: From (the services you want) or Subject includes "code".
+     Action: Forward to ${addr}
+  2. Microsoft 365 blocks forwarding outside your organization by default. An admin allows it once:
+     Microsoft Defender > Policies > Anti-spam > Outbound policy > Automatic forwarding rules: On
+     (or a custom outbound policy for just your mailbox).
+
+You can also enter ${addr} directly in sign-up forms. Only mail signed by the real sender is ever used.
+`;
+
+async function mail(f) {
+  const [sub, ...args] = f._;
+  const policy = loadPolicy();
+  const m = await openMail(policy);
+  if (sub === 'create') {
+    if (m.cfg.address && !f.replace) throw new Error(`you already have ${m.email()}; pass --replace to make a new one (the old address stops working)`);
+    const local = await m.store.createAccount({ label: f.label || os.userInfo().username });
+    if (m.cfg.address && f.replace) await m.store.deleteAccount(m.cfg.address);
+    await updatePolicy((p) => { p.mail = { ...p.mail, address: local }; });
+    console.log(`Your address: ${local}@${m.cfg.domain}\n${FORWARD_GUIDE(`${local}@${m.cfg.domain}`)}`);
+  } else if (sub === 'address' || sub === 'setup') {
+    if (!m.cfg.address) throw new Error('no address yet: run `agent-autofill mail create --label <name>`');
+    const acct = await m.store.getAccount(m.cfg.address);
+    if (!acct) throw new Error(`${m.email()} is not active on the server (deleted?); run \`agent-autofill mail create --replace\``);
+    console.log(sub === 'address' ? m.email() : FORWARD_GUIDE(m.email()));
+  } else if (sub === 'list') {
+    const msgs = await m.store.messages({ since: Date.now() - (Number(f.hours) || 24) * 3600_000 });
+    for (const x of msgs) console.log(`${new Date(x.receivedAt).toISOString()}  ${x.fromDomain.padEnd(28)} ${x.fromAligned ? 'signed  ' : 'UNSIGNED'}  ${x.codes.length ? 'code' : '    '} ${x.links.length ? 'link' : '    '}  ${maskCodes(x.subject, x.codes)}`);
+    if (!msgs.length) console.log('(no mail in that window)');
+  } else if (sub === 'confirm-gmail') {
+    // Gmail's forwarding confirmation, signed by Google. The one time a code is shown, to the user.
+    const until = Date.now() + (Number(f.wait) || 300) * 1000;
+    console.log(`Waiting for Gmail's forwarding confirmation at ${m.email()} (up to ${Math.round((until - Date.now()) / 1000)}s)...`);
+    for (;;) {
+      const msgs = await m.store.messages({ since: Date.now() - 30 * 60_000 });
+      const hit = msgs.find((x) => normDomain(x.fromDomain) === 'google.com' && x.fromAligned && x.signedBy.includes('google.com') && /forward/i.test(x.subject) && x.codes.length);
+      if (hit) { console.log(`Gmail confirmation code: ${hit.codes[0]}  (received ${new Date(hit.receivedAt).toISOString()})`); break; }
+      if (Date.now() > until) throw new Error('no confirmation arrived; check the address you added in Gmail');
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  } else if (sub === 'delete') {
+    if (!m.cfg.address) throw new Error('no address to delete');
+    await m.store.deleteAccount(m.cfg.address);
+    await updatePolicy((p) => { delete p.mail.address; });
+    console.log(`Deleted ${m.email()}: mail to it is now dropped.`);
+  } else {
+    console.log(`usage: agent-autofill mail <create [--label name] [--replace] | address | setup | list [--hours n] | confirm-gmail [--wait s] | delete>
+
+Needs a mail section in ${POLICY_PATH}, e.g.
+  mail:
+    domain: in.example.com   # the AgentMail stack's receiving domain
+    region: us-east-1        # optional
+    profile: default         # optional AWS profile`);
+  }
+}
+
 const [cmd, ...rest] = process.argv.slice(2);
 const f = flags(rest);
-const cmds = { install, doctor, allow, revoke, list, 'extension-id': () => console.log(extensionId()), paths: () => console.log({ HOME, POLICY_PATH, RUN_DIR, EXT_DIR }) };
+const cmds = { install, doctor, allow, revoke, list, mail, 'extension-id': () => console.log(extensionId()), paths: () => console.log({ HOME, POLICY_PATH, RUN_DIR, EXT_DIR }) };
 if (!cmds[cmd]) {
-  console.log('usage: agent-autofill <install [--browsers chrome,chromium,brave,edge] | doctor | list | allow <login|*> <origin...> | revoke <login> [origin] | extension-id | paths>');
+  console.log('usage: agent-autofill <install [--browsers chrome,chromium,brave,edge] | doctor | list | allow <login|*> <origin...> | revoke <login> [origin] | mail <create|address|setup|list|confirm-gmail|delete> | extension-id | paths>');
   process.exitCode = cmd ? 1 : 0;
 } else {
   try { await cmds[cmd](f); } catch (e) { console.error(`error: ${e.message}`); process.exitCode = 1; }

@@ -13,12 +13,14 @@ export function askUser({ purpose = 'login', frameOrigins = [], allowVisibleSecr
   const signup = purpose === 'signup';
   const card = purpose === 'card';
   const details = purpose === 'identity';
-  const word = card ? 'card' : signup || details ? 'identity' : 'login';
+  const email = purpose === 'email';
+  const word = card ? 'card' : signup || details ? 'identity' : email ? 'sender' : 'login';
   const headline = {
     login: 'An AI agent asks to sign in with a saved login.',
     signup: 'An AI agent asks to CREATE AN ACCOUNT (sign up) using a saved identity.',
     identity: 'An AI agent asks to fill your saved details (name, email, phone, address) into a form.',
     card: 'An AI agent asks to FILL A PAYMENT CARD into a checkout form.',
+    email: 'An AI agent asks to type verification codes from your email into a page.',
   }[purpose];
   const lines = [
     headline,
@@ -31,6 +33,7 @@ export function askUser({ purpose = 'login', frameOrigins = [], allowVisibleSecr
   ];
   if (signup) lines.push('', 'The identity\'s name, email, phone and address may be filled. A new password is generated and saved to the vault (or a login you approved is reused).');
   if (card) lines.push('', 'The card number, expiry date, security code and cardholder name may be filled.');
+  if (email) lines.push('', `Only codes in emails that ${itemName} itself signed (DKIM) are used, from mail received at ${vaultLabel}.`);
   const warn = [];
   if (origins.includes('*')) warn.push('ANY SITE: the login can be filled into any page, including phishing pages.');
   else if (origins.some((o) => o.includes('*'))) warn.push('Wildcard site pattern: every matching site is approved.');
@@ -40,7 +43,7 @@ export function askUser({ purpose = 'login', frameOrigins = [], allowVisibleSecr
   if (card && allowSubmit) warn.push('The agent may submit the payment form without you.');
   if (siteMismatch) warn.push(`This site is not one of the login's saved websites${itemSites.length ? ` (${itemSites.join(', ')})` : ''}.`);
   if (warn.length) lines.push('', ...warn.map((w) => `⚠️ ${w}`));
-  lines.push('', `The tool never gives the ${card ? 'card details' : signup ? 'details or password' : details ? 'details' : 'password'} to the agent: Agent Autofill types them into the page.`);
+  lines.push('', `The tool never gives the ${card ? 'card details' : signup ? 'details or password' : details ? 'details' : email ? 'codes' : 'password'} to the agent: Agent Autofill types them into the page.`);
   if (reason) lines.push('', `Agent's reason (not verified): ${String(reason).slice(0, 300)}`);
 
   const script = [

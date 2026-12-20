@@ -148,9 +148,9 @@ test('e2e', { skip: !chromium && 'Playwright Chromium not installed', timeout: 1
 
   t.after(async () => { await client.close(); site.srv.close(); });
 
-  await t.test('tools list is exactly the six tools', async () => {
+  await t.test('tools list is exactly the nine tools', async () => {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((x) => x.name).sort(), ['fill_details', 'fill_login', 'fill_signup', 'list_logins', 'request_authorization', 'save_from_page']);
+    assert.deepEqual(tools.map((x) => x.name).sort(), ['fill_details', 'fill_email_code', 'fill_login', 'fill_signup', 'list_email_codes', 'list_logins', 'my_email_address', 'request_authorization', 'save_from_page']);
   });
 
   await t.test('list_logins shows approvals, not secrets', async () => {

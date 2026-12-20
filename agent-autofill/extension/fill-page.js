@@ -84,6 +84,7 @@ export async function fillPage(req) {
     password: ['password'],
     password_confirm: ['password'],
     totp: ['text', 'tel', 'number', 'password'],
+    otp: ['text', 'tel', 'number', 'password'],
     email: ['email', 'text'],
     card_name: ['text'],
     card_number: ['text', 'tel', 'number', 'password'],
@@ -133,6 +134,19 @@ export async function fillPage(req) {
       return all.find((el) => ac(el).includes('one-time-code')) ||
         all.find((el) => /otp|totp|2fa|mfa|code/i.test(`${el.name} ${el.id}`) && ['text', 'tel', 'number'].includes(el.type));
     },
+    // A code from email or SMS: one box, or a row of one-character boxes (filled one character each).
+    otp: () => {
+      const all = usable().filter((el) => el instanceof HTMLInputElement && ['text', 'tel', 'number', 'password'].includes(el.type));
+      const singles = all.filter((el) => el.maxLength === 1);
+      if (singles.length >= 4) {
+        const parent = singles[0].form || singles[0].parentElement?.parentElement;
+        const row = singles.filter((el) => !parent || parent.contains(el));
+        if (row.length >= 4) return row;
+      }
+      return all.find((el) => ac(el).includes('one-time-code') && el.maxLength !== 1) ||
+        all.find((el) => /otp|one.?time|verif|passcode|security.?code|\bcode\b|\bpin\b|token|קוד/.test(describe(el)) && el.type !== 'password') ||
+        (all.length === 1 ? all[0] : undefined);
+    },
   };
   const signupDetect = (kind, taken) => {
     const free = usable().filter((el) => !taken.has(el));
@@ -165,6 +179,12 @@ export async function fillPage(req) {
       const el = auto
         ? (f.kind === 'custom' ? customDetect(f, taken) : lenient ? signupDetect(f.kind, taken) : loginDetect[f.kind]())
         : bySelector(f.selector);
+      if (Array.isArray(el)) { // split code boxes
+        if (el.some((b) => taken.has(b))) return { ok: false, error: `${name} boxes overlap another field` };
+        el.forEach((b) => taken.add(b));
+        plan.push({ kind: name, els: el, value: f.value });
+        continue;
+      }
       if (!el) {
         if ((lenient && auto) || partial) { skipped.push(name); continue; }
         return { ok: false, error: `no ${name} field found${auto ? ' (auto-detect)' : ` for ${f.selector}`}` };
@@ -220,6 +240,19 @@ export async function fillPage(req) {
   const textareaSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
   const filled = [];
   for (const p of plan) {
+    if (p.els) {
+      const chars = String(p.value).replace(/[\s-]/g, '').split('');
+      if (chars.length !== p.els.length) { skipped.push(p.kind); continue; }
+      p.els.forEach((b, i) => {
+        b.focus();
+        inputSetter.call(b, chars[i]);
+        b.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: chars[i] }));
+        b.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      p.els[p.els.length - 1].blur();
+      filled.push(p.kind);
+      continue;
+    }
     p.el.focus();
     if (CARD.includes(p.kind)) p.value = fmt(p);
     if (p.el instanceof HTMLSelectElement && CARD.includes(p.kind)) {
@@ -257,11 +290,11 @@ export async function fillPage(req) {
       const btn = bySelector(submit);
       if (btn) { btn.click(); submitted = true; } else submitNote = `submit selector not found: ${submit}`;
     } else {
-      const form = plan.map((p) => p.el.form).find(Boolean) ||
+      const form = plan.map((p) => (p.el || p.els[0]).form).find(Boolean) ||
         (submitOnly ? Array.from(document.forms).find((fm) => fm.querySelector('button, input[type=submit]')) : undefined);
       if (form && !form.checkValidity()) {
         const bad = Array.from(form.elements).filter((el) => el.willValidate && !el.validity.valid)
-          .map((el) => plan.find((p) => p.el === el)?.kind || el.name || el.id || el.type);
+          .map((el) => plan.find((p) => p.el === el || p.els?.includes(el))?.kind || el.name || el.id || el.type);
         submitNote = `not submitted: the form's own validation rejected ${bad.join(', ')}`;
       } else if (form) {
         form.requestSubmit ? form.requestSubmit() : form.submit();
