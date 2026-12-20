@@ -71,6 +71,12 @@ export function create(cfg) {
   // Where new items go: save_folder, else the first collection of the scope.
   async function placement() {
     const r = await resolveIds();
+    if (scope.saveCollection) {
+      const all = JSON.parse(await bwJson(['list', 'collections']));
+      const c = all.find((x) => x.id === scope.saveCollection) || all.find((x) => x.name === scope.saveCollection);
+      if (!c) throw new Error(`bitwarden: save_collection "${scope.saveCollection}" not found (or this account can't see it)`);
+      return { folderId: null, organizationId: c.organizationId, collectionIds: [c.id] };
+    }
     if (scope.all) return { folderId: r.saveFolderId ?? null };
     if (r.saveFolderId) return { folderId: r.saveFolderId };
     const collectionId = [...r.collectionIds][0];

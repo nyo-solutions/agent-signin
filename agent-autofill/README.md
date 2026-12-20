@@ -48,6 +48,7 @@ outcome: `added`, `replaced` or `unchanged`.
 
 - **No approval dialog**: saving only brings data into the vault, inside the configured scope (new items
   go to `save_folder`). Filling a new item on a site later still needs approval. Every save is in the audit log.
+    # save_collection: Agents     # or: new items go into this organization collection (use with scope: all)
 - **Overwriting** a different existing value needs `overwrite_allowed: true`. Default when the agent
   doesn't say: `save.overwrite_default` (or a vault's own `overwrite_default`), `false` out of the box.
   The replaced value of a password or hidden field is kept in the item's notes (last 5), so a good key

@@ -12,6 +12,8 @@
 //     exclude_items: ["github.com", "<item id>"]
 //     exclude_fields: ["Recovery codes", "phone"]   # custom fields and identity fields, never read
 //     save_folder: ai                    # where fill_signup saves new logins (default: first folder)
+//     save_collection: Agents            # or: save new items into this organization collection (name or id),
+//                                        # e.g. with scope: all, so the people sharing it can see them
 
 // Bitwarden item types: 1 login, 2 secure note, 3 card, 4 identity, 5 SSH key.
 // Logins and identities by default; cards only when listed in item_types. Notes and keys never.
@@ -41,6 +43,7 @@ export function normalizeScope(cfg = {}) {
     excludeItems: list(cfg.exclude_items),
     excludeFields: list(cfg.exclude_fields).map((f) => f.toLowerCase()),
     saveFolder: cfg.save_folder != null ? String(cfg.save_folder) : folders[0],
+    saveCollection: cfg.save_collection != null ? String(cfg.save_collection) : undefined,
   };
 }
 

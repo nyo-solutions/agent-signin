@@ -86,3 +86,8 @@ These stay local on purpose: they need your master password, Touch ID, your Mac'
 
 `~/.vaultwarden-backups/` — taken automatically by `migrate.sh`. Contains the encrypted vault database
 and the server's signing key; keep it private.
+
+**Dedicated agent account.** To have agents use their own Vaultwarden account (for example one that only sees the
+collections you share with it), run `./refresh-agent-session.sh --switch` and sign in as that account. In
+agent-autofill's vault config use `scope: all` with `save_collection: <a shared collection>` so new items stay
+visible to you.

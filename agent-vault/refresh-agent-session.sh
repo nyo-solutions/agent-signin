@@ -5,10 +5,14 @@
 #     (master password via Touch ID if saved, else typed)
 #  3. stores BW_SESSION in the macOS login Keychain (read by agent-autofill)
 #  4. re-applies the Claude Desktop / Claude Code MCP config (idempotent)
-# Flags: --test  also create/verify the "Test Automation" TOTP item
+# Flags: --test    also create/verify the "Test Automation" TOTP item
+#        --switch  sign the agents' session in as a different account (e.g. a dedicated agent account):
+#                  logs the current one out and asks for the new account's API key or password, which
+#                  replace the saved ones (nothing is deleted first)
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
-TEST=false; [ "${1:-}" = "--test" ] && TEST=true
+TEST=false; SWITCH=false
+for a in "$@"; do case "$a" in --test) TEST=true ;; --switch) SWITCH=true ;; esac; done
 kc_get() { security find-generic-password -s "$1" -a "$USER" -w 2>/dev/null || true; }
 kc_put() { security add-generic-password -U -s "$1" -a "$USER" -l "$2" -w "$3"; }
 
@@ -39,7 +43,13 @@ if [ "$("$BW_BIN" config server 2>/dev/null)" != "$VW_URL" ]; then
   echo "bw now targets $VW_URL"
 fi
 
-existing=$(kc_get "$KC_SERVICE")
+if $SWITCH; then
+  echo "Switching account: signing the current one out of the agents' bw session."
+  "$BW_BIN" logout >/dev/null 2>&1 || true
+  existing=""
+else
+  existing=$(kc_get "$KC_SERVICE")
+fi
 if [ -n "$existing" ] && "$BW_BIN" status --session "$existing" 2>/dev/null | grep -q '"status":"unlocked"'; then
   echo "Vault already unlocked; reusing stored session."
   BW_SESSION="$existing"
@@ -47,7 +57,7 @@ else
   # 2b. Log in if needed.
   status=$("$BW_BIN" status 2>/dev/null | sed -n 's/.*"status":"\([a-z]*\)".*/\1/p')
   if [ "$status" = "unauthenticated" ]; then
-    cid=$(kc_get "$KC_CLIENTID"); csec=$(kc_get "$KC_CLIENTSECRET")
+    if $SWITCH; then cid=""; csec=""; else cid=$(kc_get "$KC_CLIENTID"); csec=$(kc_get "$KC_CLIENTSECRET"); fi
     if [ -z "$cid" ] || [ -z "$csec" ]; then
       echo "Log in with: [1] personal API key (recommended; web vault > Settings > Security > Keys)"
       echo "             [2] email + master password (+ two-factor)"
@@ -80,7 +90,7 @@ else
 
   # 2c. Unlock: Touch ID first, typed password as fallback.
   BW_SESSION=""
-  if [ -x "$TOUCHID" ] && "$TOUCHID" exists; then
+  if ! $SWITCH && [ -x "$TOUCHID" ] && "$TOUCHID" exists; then
     echo "Unlocking with Touch ID..."
     if BW_PASSWORD=$("$TOUCHID" get); then
       export BW_PASSWORD

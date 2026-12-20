@@ -65,3 +65,14 @@ test('bitwarden saveField: create in scope, add, refuse, overwrite, exclusions',
   await assert.rejects(v.saveField({ create: false, item: 'Visa card', field_kind: 'custom', field_name: 'x', value: 'y' }), /not found in the configured scope/);
   assert.equal((await v.saveField({ create: false, item: 'i1', field_kind: 'custom', field_name: 'API Key', value: 'other' })).outcome, 'unchanged');
 });
+
+test('bitwarden saveField: scope all with save_collection puts new items in that collection', async () => {
+  const v = create({ type: 'bitwarden', bw_bin: FAKE_BW, scope: 'all', save_collection: 'Agents' });
+  const c = await v.saveField({ create: true, item_type: 'login', item_name: 'agent-made', uris: ['https://made.test'], field_kind: 'custom', field_name: 'API Key', value: 'k' });
+  assert.equal(c.created, true);
+  const stored = vaultFile().items.find((i) => i.name === 'agent-made');
+  assert.equal(stored.organizationId, 'o-nyo');
+  assert.deepEqual(stored.collectionIds, ['c-agents']);
+  const missing = create({ type: 'bitwarden', bw_bin: FAKE_BW, scope: 'all', save_collection: 'Nope' });
+  await assert.rejects(missing.saveField({ create: true, item_type: 'login', item_name: 'x2', field_kind: 'custom', field_name: 'a', value: 'b' }), /save_collection "Nope" not found/);
+});
